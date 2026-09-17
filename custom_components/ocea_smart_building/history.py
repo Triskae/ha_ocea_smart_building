@@ -427,6 +427,21 @@ class OCEAHistoryManager:
         self._store_lock = asyncio.Lock()
         self._sync_lock = asyncio.Lock()
 
+    @property
+    def diagnostics(self) -> dict[str, bool | int]:
+        """Return non-sensitive status for this dwelling's history worker."""
+        histories = self._histories or {}
+        return {
+            "worker_running": self._task is not None and not self._task.done(),
+            "worker_stopped": self._stopped,
+            "active_series_count": len(self._active_series),
+            "tracked_series_count": len(histories),
+            "retrying_series_count": sum(
+                history.retry_count > 0 for history in histories.values()
+            ),
+            "global_retry_count": self._global_retry_count,
+        }
+
     async def _async_restore_history(
         self, statistic_id: str, start: date, today: date
     ) -> MeterHistory | None:
