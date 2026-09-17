@@ -72,6 +72,11 @@ class OCEAApiClient:
         self._diagnostic_key = secrets.token_bytes(16)
         self._request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_API_REQUESTS)
 
+    @property
+    def is_authenticated(self) -> bool:
+        """Return whether the client currently holds an access token."""
+        return self._auth.access_token is not None
+
     async def _api_request(
         self,
         method: str,
