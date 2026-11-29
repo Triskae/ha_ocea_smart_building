@@ -6,6 +6,8 @@
 
 Home Assistant integration to monitor water and heating consumption from the [OCEA Smart Building](https://espace-resident.ocea-sb.com) resident portal.
 
+Contributors can consult the independent [read-only API reference](docs/api/README.md).
+
 ## Features
 
 - Dated cold- and hot-water consumption statistics in m³ for each PDS
@@ -86,9 +88,9 @@ needed.
 
 The integration also creates a `Fuite détectée` binary sensor for every
 individual water meter. It is `off` when OCEA reports an estimated leak of
-`0`, and `on` when the estimate is greater than `0`. If OCEA does not provide
-an estimate, the binary sensor is temporarily unavailable rather than being
-treated as `off`.
+`0`, and `on` when the estimate is greater than `0`. If OCEA responds without
+an estimate, the binary sensor is unknown rather than being treated as `off`.
+If the meter cannot be reached, its leak entities are unavailable.
 
 Use this binary sensor in automations, for example:
 
