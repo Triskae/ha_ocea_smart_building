@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from hashlib import sha256
+from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,6 +16,7 @@ from homeassistant.components.recorder.statistics import (
     get_metadata,
     statistics_during_period,
 )
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -27,6 +29,8 @@ from custom_components.ocea_smart_building.const import (
     CONF_LOCAL_ID,
     DOMAIN,
     PDS_FLUID_METADATA,
+    SUBENTRY_TYPE_DWELLING,
+    account_unique_id,
 )
 from custom_components.ocea_smart_building.coordinator import (
     OCEADailyConsumption,
@@ -50,6 +54,7 @@ from custom_components.ocea_smart_building.history import (
     _meter_statistic_id,
     _occupation_start,
     _parse_daily_response,
+    history_storage_key,
     history_store,
 )
 from custom_components.ocea_smart_building.ocea import (
@@ -2012,17 +2017,22 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
         ],
     })
 
-    def new_entry(local_id: str) -> MockConfigEntry:
-        return MockConfigEntry(
-            domain=DOMAIN,
-            version=2,
-            unique_id=local_id,
-            data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "secret", CONF_LOCAL_ID: local_id},
-        )
-
-    first = new_entry("local-a")
-    other = new_entry("local-b")
-    first.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        unique_id=account_unique_id("resident@example.com"),
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "secret"},
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: local_id},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": f"Logement {index}",
+                "unique_id": local_id,
+            }
+            for index, local_id in enumerate(("local-a", "local-b"), 1)
+        ],
+    )
+    entry.add_to_hass(hass)
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", return_value=client),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
@@ -2031,26 +2041,55 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
             return_value=datetime(2024, 3, 12, tzinfo=UTC),
         ),
     ):
-        for entry in (first, other):
-            if entry is other:
-                other.add_to_hass(hass)
-            assert await hass.config_entries.async_setup(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        for local_id in ("local-a", "local-b"):
+            dwelling = next(
+                item
+                for item in entry.runtime_data.dwellings.values()
+                if item.local_id == local_id
+            )
             await OCEAHistoryManager(
-            hass, client, entry.runtime_data, entry.data[CONF_LOCAL_ID], entry.entry_id
-        )._async_sync()
+                hass,
+                client,
+                dwelling.coordinator,
+                local_id,
+                history_storage_key(local_id),
+            )._async_sync()
         await async_recorder_block_till_done(hass)
 
-        assert await history_store(hass, first.entry_id).async_load() is not None
-        assert (await hass.config_entries.async_remove(first.entry_id))["require_restart"] is False
-        assert await history_store(hass, first.entry_id).async_load() is None
+        assert await history_store(hass, history_storage_key("local-a")).async_load() is not None
+        assert await history_store(hass, history_storage_key("local-b")).async_load() is not None
+        local_a_subentry_id = next(
+            subentry_id
+            for subentry_id, dwelling in entry.runtime_data.dwellings.items()
+            if dwelling.local_id == "local-a"
+        )
+        assert hass.config_entries.async_remove_subentry(entry, local_a_subentry_id)
+        await hass.async_block_till_done()
+        assert await history_store(hass, history_storage_key("local-a")).async_load() is None
+        assert await history_store(hass, history_storage_key("local-b")).async_load() is not None
 
-        replacement = new_entry("local-a")
-        replacement.add_to_hass(hass)
-        assert replacement.entry_id != first.entry_id
-        assert await hass.config_entries.async_setup(replacement.entry_id)
+        assert hass.config_entries.async_add_subentry(
+            entry,
+            ConfigSubentry(
+                data=MappingProxyType({CONF_LOCAL_ID: "local-a"}),
+                subentry_type=SUBENTRY_TYPE_DWELLING,
+                title="Logement 1",
+                unique_id="local-a",
+            ),
+        )
+        await hass.async_block_till_done()
+        replacement_dwelling = next(
+            item
+            for item in entry.runtime_data.dwellings.values()
+            if item.local_id == "local-a"
+        )
         await OCEAHistoryManager(
-            hass, client, replacement.runtime_data,
-            replacement.data[CONF_LOCAL_ID], replacement.entry_id,
+            hass,
+            client,
+            replacement_dwelling.coordinator,
+            "local-a",
+            history_storage_key("local-a"),
         )._async_sync()
         await async_recorder_block_till_done(hass)
 
@@ -2078,8 +2117,7 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
             assert [row["sum"] for row in rows[shared_id]] == [0, 1, 3]
         second_id = _meter_statistic_id("local-a", _meter(fluid=CETC_FLUID, pds_id="second"))
         assert [row["sum"] for row in rows[second_id]] == [0, 1, 4]
-        assert await hass.config_entries.async_unload(replacement.entry_id)
-        assert await hass.config_entries.async_unload(other.entry_id)
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_invalid_cache_rebuilds_without_changing_statistic_id(

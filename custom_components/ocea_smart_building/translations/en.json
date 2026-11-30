@@ -59,6 +59,32 @@
       "reauth_successful": "Re-authentication was successful"
     }
   },
+  "config_subentries": {
+    "dwelling": {
+      "abort": {
+        "already_configured": "This dwelling is already configured"
+      },
+      "entry_type": "Dwelling",
+      "error": {
+        "invalid_auth": "Invalid credentials",
+        "cannot_connect": "Cannot connect to OCEA server",
+        "no_dwelling_access": "No additional accessible dwelling was found.",
+        "unknown": "Unexpected error"
+      },
+      "initiate_flow": {
+        "user": "Add dwelling"
+      },
+      "step": {
+        "user": {
+          "title": "Add dwelling",
+          "description": "Choose a dwelling accessible with the configured OCEA account.",
+          "data": {
+            "local_id": "Dwelling"
+          }
+        }
+      }
+    }
+  },
   "selector": {
     "dwelling": {
       "options": {
@@ -102,7 +128,9 @@
       "last_update_success": "Last update successful",
       "meter_count": "Number of water meters",
       "meter_readings_available": "Available meter readings",
-      "meter_readings_unavailable": "Unavailable meter readings"
+      "meter_readings_unavailable": "Unavailable meter readings",
+      "dwelling_count": "Number of dwellings",
+      "dwelling_status": "Dwelling availability"
     }
   }
 }

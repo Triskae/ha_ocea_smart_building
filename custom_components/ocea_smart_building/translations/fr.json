@@ -59,6 +59,32 @@
       "reauth_successful": "La ré-authentification a réussi"
     }
   },
+  "config_subentries": {
+    "dwelling": {
+      "abort": {
+        "already_configured": "Ce logement est déjà configuré"
+      },
+      "entry_type": "Logement",
+      "error": {
+        "invalid_auth": "Identifiants invalides",
+        "cannot_connect": "Impossible de se connecter au serveur OCEA",
+        "no_dwelling_access": "Aucun autre logement accessible n'a été trouvé.",
+        "unknown": "Erreur inattendue"
+      },
+      "initiate_flow": {
+        "user": "Ajouter un logement"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter un logement",
+          "description": "Choisissez un logement accessible avec le compte OCEA déjà configuré.",
+          "data": {
+            "local_id": "Logement"
+          }
+        }
+      }
+    }
+  },
   "selector": {
     "dwelling": {
       "options": {
@@ -102,7 +128,9 @@
       "last_update_success": "Dernière mise à jour réussie",
       "meter_count": "Nombre de compteurs d’eau",
       "meter_readings_available": "Lectures de compteurs disponibles",
-      "meter_readings_unavailable": "Lectures de compteurs indisponibles"
+      "meter_readings_unavailable": "Lectures de compteurs indisponibles",
+      "dwelling_count": "Nombre de logements",
+      "dwelling_status": "Disponibilité des logements"
     }
   }
 }

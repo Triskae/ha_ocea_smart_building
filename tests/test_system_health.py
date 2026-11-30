@@ -13,9 +13,16 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.ocea_smart_building.const import CONF_LOCAL_ID, DOMAIN
+from custom_components.ocea_smart_building.const import (
+    CONF_LOCAL_ID,
+    DOMAIN,
+    SUBENTRY_TYPE_DWELLING,
+    account_unique_id,
+)
 from custom_components.ocea_smart_building.coordinator import (
+    OCEAAccountRuntime,
     OCEAData,
+    OCEADwellingRuntime,
     OCEAMeterReading,
 )
 from custom_components.ocea_smart_building.ocea import OCEAMeter, OCEAPds
@@ -35,6 +42,8 @@ def test_system_health_info_labels_are_translated() -> None:
     expected_keys = {
         "can_reach_server",
         "last_update_success",
+        "dwelling_count",
+        "dwelling_status",
         "meter_count",
         "meter_readings_available",
         "meter_readings_unavailable",
@@ -57,6 +66,23 @@ def test_async_register_registers_info_callback() -> None:
     async_register(Mock(), register)
 
     register.async_register_info.assert_called_once_with(system_health_info)
+
+
+def _runtime(*coordinators: Mock) -> OCEAAccountRuntime:
+    """Build account runtime data for health reporting tests."""
+    return OCEAAccountRuntime(
+        session=Mock(),
+        client=Mock(),
+        dwellings={
+            f"subentry-{index}": OCEADwellingRuntime(
+                subentry_id=f"subentry-{index}",
+                local_id=f"local-{index}",
+                coordinator=coordinator,
+                history=Mock(),
+            )
+            for index, coordinator in enumerate(coordinators, 1)
+        },
+    )
 
 
 async def test_system_health_info_without_loaded_entry(hass: HomeAssistant) -> None:
@@ -83,7 +109,7 @@ async def test_system_health_info_reports_last_update_success(
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
     coordinator = Mock(last_update_success=True, data=None)
-    entry.runtime_data = coordinator
+    entry.runtime_data = _runtime(coordinator)
 
     with (
         patch.object(
@@ -119,7 +145,7 @@ async def test_system_health_info_reports_available_meter_readings(
             },
         ),
     )
-    entry.runtime_data = coordinator
+    entry.runtime_data = _runtime(coordinator)
 
     with (
         patch.object(
@@ -136,6 +162,8 @@ async def test_system_health_info_reports_available_meter_readings(
     assert info["meter_count"] == 1
     assert info["meter_readings_available"] == 1
     assert info["meter_readings_unavailable"] == 0
+    assert info["dwelling_count"] == 1
+    assert info["dwelling_status"] == {"Dwelling 1": "available"}
     assert await info["can_reach_server"] == "ok"
 
 
@@ -161,7 +189,7 @@ async def test_system_health_info_reports_partial_meter_readings(
             },
         ),
     )
-    entry.runtime_data = coordinator
+    entry.runtime_data = _runtime(coordinator)
 
     with (
         patch.object(
@@ -193,7 +221,7 @@ async def test_system_health_info_aggregates_all_loaded_entries(
 
     first_meter = OCEAMeter(pds=OCEAPds(id="meter-1", fluid="EauFroide"))
     second_meter = OCEAMeter(pds=OCEAPds(id="meter-2", fluid="EauFroide"))
-    first_entry.runtime_data = Mock(
+    first_coordinator = Mock(
         last_update_success=True,
         data=OCEAData(
             totals={},
@@ -204,7 +232,7 @@ async def test_system_health_info_aggregates_all_loaded_entries(
             },
         ),
     )
-    second_entry.runtime_data = Mock(
+    second_coordinator = Mock(
         last_update_success=False,
         data=OCEAData(
             totals={},
@@ -215,6 +243,8 @@ async def test_system_health_info_aggregates_all_loaded_entries(
             },
         ),
     )
+    first_entry.runtime_data = _runtime(first_coordinator)
+    second_entry.runtime_data = _runtime(second_coordinator)
 
     with (
         patch.object(
@@ -231,6 +261,11 @@ async def test_system_health_info_aggregates_all_loaded_entries(
         info = await system_health_info(hass)
 
     assert info["last_update_success"] is False
+    assert info["dwelling_count"] == 2
+    assert info["dwelling_status"] == {
+        "Dwelling 1": "available",
+        "Dwelling 2": "unavailable",
+    }
     assert info["meter_count"] == 2
     assert info["meter_readings_available"] == 1
     assert info["meter_readings_unavailable"] == 1
@@ -242,11 +277,17 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
     """Health metrics follow loaded entries and exclude them after unloading."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={
-            CONF_EMAIL: "resident@example.com",
-            CONF_PASSWORD: "secret",
-            CONF_LOCAL_ID: "local-123",
-        },
+        version=3,
+        unique_id=account_unique_id("resident@example.com"),
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "secret"},
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: "local-123"},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Logement 1",
+                "unique_id": "local-123",
+            }
+        ],
     )
     entry.add_to_hass(hass)
     with (
@@ -272,6 +313,8 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
         assert await info.pop("can_reach_server") == "ok"
         assert info == {
             "last_update_success": True,
+            "dwelling_count": 1,
+            "dwelling_status": {"Dwelling 1": "available"},
             "meter_count": 1,
             "meter_readings_available": 1,
             "meter_readings_unavailable": 0,

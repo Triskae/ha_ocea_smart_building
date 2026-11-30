@@ -12,7 +12,7 @@ from homeassistant.const import UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_LOCAL_ID, PDS_FLUID_METADATA
+from .const import PDS_FLUID_METADATA
 from .coordinator import OCEAConfigEntry, OCEADataUpdateCoordinator
 from .entity import (
     OCEAMeterEntity,
@@ -42,68 +42,79 @@ async def async_setup_entry(
     config_entry: OCEAConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up OCEA Smart Building sensors from a config entry."""
-    coordinator = config_entry.runtime_data
-    local_id = config_entry.data[CONF_LOCAL_ID]
+    """Set up OCEA Smart Building sensors for all configured dwellings."""
     descriptions = {description.key: description for description in SENSOR_TYPES}
 
-    entities: list[OCEAMeterSensor] = []
-    if coordinator.data:
-        for meter in coordinator.data.meters.values():
-            if (
-                PDS_FLUID_METADATA[meter.meter.pds.fluid].supports_water_leak_sensors
-                and meter.estimated_leak is not None
-            ):
-                entities.append(
-                    OCEAMeterSensor(
-                        coordinator=coordinator,
-                        description=descriptions["fuite"],
-                        local_id=local_id,
-                        meter=meter.meter,
+    for dwelling in config_entry.runtime_data.dwellings.values():
+        coordinator = dwelling.coordinator
+        local_id = dwelling.local_id
+        entities = [
+            OCEAMeterSensor(
+                coordinator=coordinator,
+                description=descriptions["fuite"],
+                local_id=local_id,
+                meter=reading.meter,
+            )
+            for reading in (coordinator.data.meters.values() if coordinator.data else ())
+            if PDS_FLUID_METADATA[reading.meter.pds.fluid].supports_water_leak_sensors
+            and reading.estimated_leak is not None
+        ]
+        async_add_entities(
+            entities,
+            update_before_add=True,
+            config_subentry_id=dwelling.subentry_id,
+        )
+
+        leak_entity_keys = {entity._meter.identifier for entity in entities}
+
+        def _add_leak_listener(
+            dwelling_coordinator: OCEADataUpdateCoordinator,
+            dwelling_local_id: str,
+            subentry_id: str,
+            existing_keys: set[str],
+        ):
+            @callback
+            def _async_add_new_leak_entities() -> None:
+                """Add leak entities when OCEA starts reporting an estimate."""
+                new_entities: list[OCEAMeterSensor] = []
+                if dwelling_coordinator.data is None:
+                    return
+                for reading in dwelling_coordinator.data.meters.values():
+                    if (
+                        not PDS_FLUID_METADATA[
+                            reading.meter.pds.fluid
+                        ].supports_water_leak_sensors
+                        or reading.estimated_leak is None
+                    ):
+                        continue
+                    meter = reading.meter
+                    if meter.identifier in existing_keys:
+                        continue
+                    existing_keys.add(meter.identifier)
+                    new_entities.append(
+                        OCEAMeterSensor(
+                            coordinator=dwelling_coordinator,
+                            description=descriptions["fuite"],
+                            local_id=dwelling_local_id,
+                            meter=meter,
+                        )
                     )
-                )
+                if new_entities:
+                    async_add_entities(
+                        new_entities,
+                        update_before_add=True,
+                        config_subentry_id=subentry_id,
+                    )
 
-    async_add_entities(entities, update_before_add=True)
+            return _async_add_new_leak_entities
 
-    leak_entity_keys = {
-        reading.meter.identifier
-        for reading in (coordinator.data.meters.values() if coordinator.data else ())
-        if PDS_FLUID_METADATA[reading.meter.pds.fluid].supports_water_leak_sensors
-        and reading.estimated_leak is not None
-    }
-
-    @callback
-    def _async_add_new_leak_entities() -> None:
-        """Add leak entities when OCEA starts reporting an estimate."""
-        new_entities: list[OCEAMeterSensor] = []
-        if coordinator.data is None:
-            return
-        for reading in coordinator.data.meters.values():
-            if (
-                not PDS_FLUID_METADATA[
-                    reading.meter.pds.fluid
-                ].supports_water_leak_sensors
-                or reading.estimated_leak is None
-            ):
-                continue
-            meter = reading.meter
-            if meter.identifier in leak_entity_keys:
-                continue
-            leak_entity_keys.add(meter.identifier)
-            new_entities.append(
-                OCEAMeterSensor(
-                    coordinator=coordinator,
-                    description=descriptions["fuite"],
-                    local_id=local_id,
-                    meter=meter,
+        config_entry.async_on_unload(
+            coordinator.async_add_listener(
+                _add_leak_listener(
+                    coordinator, local_id, dwelling.subentry_id, leak_entity_keys
                 )
             )
-        if new_entities:
-            async_add_entities(new_entities, update_before_add=True)
-
-    config_entry.async_on_unload(
-        coordinator.async_add_listener(_async_add_new_leak_entities)
-    )
+        )
 
 
 class OCEAMeterSensor(OCEAMeterEntity, SensorEntity):

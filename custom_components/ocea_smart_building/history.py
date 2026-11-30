@@ -57,6 +57,11 @@ def history_store(hass: HomeAssistant, storage_key: str) -> Store[dict[str, obje
     return Store(hass, 1, f"{DOMAIN}_history.{storage_key}", private=True, atomic_writes=True)
 
 
+def history_storage_key(local_id: str) -> str:
+    """Return a stable, dwelling-scoped Store key without exposing its identifier."""
+    return sha256(local_id.encode()).hexdigest()
+
+
 @dataclass(slots=True)
 class MeterHistory:
     """Persisted consumption and next unprocessed date for a single meter."""

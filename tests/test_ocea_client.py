@@ -11,7 +11,10 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from custom_components.ocea_smart_building.const import UA
+from custom_components.ocea_smart_building.const import (
+    MAX_CONCURRENT_API_REQUESTS,
+    UA,
+)
 from custom_components.ocea_smart_building.ocea import (
     OCEAAddress,
     OCEAApiClient,
@@ -66,15 +69,27 @@ async def _server(aiohttp_server, monkeypatch, state):
         )
 
     async def api(request):
-        state.setdefault("raw_paths", []).append(request.raw_path)
-        state.setdefault("requests", []).append(
-            (request.method, request.path, request.headers.get("Authorization"))
+        state["active_requests"] = state.get("active_requests", 0) + 1
+        state["max_active_requests"] = max(
+            state.get("max_active_requests", 0), state["active_requests"]
         )
-        if request.method == "POST":
-            state["payload"] = await request.json()
-        statuses = state.get("api_statuses", [])
-        status = statuses.pop(0) if statuses else 200
-        return web.json_response(state.get("api_response", {"resident": {}, "occupations": []}), status=status)
+        try:
+            if delay := state.get("api_delay"):
+                await asyncio.sleep(delay)
+            state.setdefault("raw_paths", []).append(request.raw_path)
+            state.setdefault("requests", []).append(
+                (request.method, request.path, request.headers.get("Authorization"))
+            )
+            if request.method == "POST":
+                state["payload"] = await request.json()
+            statuses = state.get("api_statuses", [])
+            status = statuses.pop(0) if statuses else 200
+            return web.json_response(
+                state.get("api_response", {"resident": {}, "occupations": []}),
+                status=status,
+            )
+        finally:
+            state["active_requests"] -= 1
 
     app = web.Application()
     app.router.add_get("/authorize", authorize)
@@ -197,6 +212,25 @@ async def test_concurrent_initial_requests_share_authentication(
 
     assert len(state["token_forms"]) == 1
     assert len(state["requests"]) == 2
+
+
+async def test_api_requests_share_a_client_wide_concurrency_limit(
+    aiohttp_server, monkeypatch
+):
+    """Concurrent requests from all dwellings share the client limit."""
+    state = {"api_delay": 0.01}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession() as session:
+        client = _client(session)
+        client._auth._access_token = "token-placeholder"
+        await asyncio.gather(
+            *(
+                client._api_request("GET", "/api/test")
+                for _ in range(MAX_CONCURRENT_API_REQUESTS * 2 + 1)
+            )
+        )
+
+    assert state["max_active_requests"] == MAX_CONCURRENT_API_REQUESTS
 
 
 @pytest.mark.parametrize(
