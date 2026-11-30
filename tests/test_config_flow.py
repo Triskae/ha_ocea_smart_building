@@ -191,6 +191,7 @@ async def test_successful_reauthentication_preserves_entry_data(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
     """Test reauth updates credentials without replacing hidden entry data."""
+    normalized_email = f" {OLD_EMAIL.upper()} "
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -202,7 +203,7 @@ async def test_successful_reauthentication_preserves_entry_data(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
-                CONF_EMAIL: OLD_EMAIL,
+                CONF_EMAIL: normalized_email,
                 CONF_PASSWORD: "new-secret",
             },
         )
@@ -210,16 +211,17 @@ async def test_successful_reauthentication_preserves_entry_data(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_PASSWORD] == "new-secret"
+    assert config_entry.data[CONF_EMAIL] == normalized_email
     assert config_entry.data["access_token"] == "hidden-token"
     assert config_entry.unique_id == account_unique_id(OLD_EMAIL)
     schedule_reload.assert_called_once_with(config_entry.entry_id)
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_reauthentication_accepts_another_account_with_dwelling_access(
+async def test_reauthentication_rejects_another_account_with_dwelling_access(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Reauthentication identifies the dwelling, not the email address."""
+    """Access to the same dwelling does not establish the configured identity."""
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -236,10 +238,12 @@ async def test_reauthentication_accepts_another_account_with_dwelling_access(
             },
         )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert config_entry.data[CONF_PASSWORD] == "new-secret"
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "account_mismatch"}
+    assert config_entry.data[CONF_EMAIL] == OLD_EMAIL
+    assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
     assert config_entry.unique_id == account_unique_id(OLD_EMAIL)
+    client_class.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -363,10 +367,10 @@ async def test_user_flow_rejects_duplicate_dwelling(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_user_flow_rejects_unmigrated_duplicate_dwelling(
+async def test_user_flow_rejects_unmigrated_duplicate_account(
     hass: HomeAssistant,
 ) -> None:
-    """Entries not yet migrated are still detected by their stored dwelling."""
+    """Legacy entries are matched by account identity rather than local ID."""
     entry = MockConfigEntry(
         domain=DOMAIN, version=1, unique_id=OLD_EMAIL,
         data={CONF_EMAIL: OLD_EMAIL, CONF_LOCAL_ID: OLD_LOCAL_ID},
@@ -378,10 +382,10 @@ async def test_user_flow_rejects_unmigrated_duplicate_dwelling(
         client_class.return_value.get_resident.return_value = RESIDENT
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_EMAIL: "other@example.com", CONF_PASSWORD: OLD_PASSWORD}
+            result["flow_id"], {CONF_EMAIL: OLD_EMAIL.upper(), CONF_PASSWORD: OLD_PASSWORD}
         )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "account_already_configured"
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -427,12 +431,10 @@ async def test_same_account_can_add_another_dwelling(hass: HomeAssistant) -> Non
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_reconfigure_accepts_account_used_for_another_dwelling(
+async def test_reconfigure_rejects_another_account_with_dwelling_access(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Different dwellings may use the same credentials."""
-    other = MockConfigEntry(domain=DOMAIN, unique_id="another-local")
-    other.add_to_hass(hass)
+    """A different email cannot replace the configured account identity."""
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -445,10 +447,11 @@ async def test_reconfigure_accepts_account_used_for_another_dwelling(
             result["flow_id"],
             {CONF_EMAIL: "other@example.com", CONF_PASSWORD: "replacement"},
         )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert config_entry.data[CONF_EMAIL] == "other@example.com"
-    assert client_class.call_args.kwargs["session"].closed
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "account_mismatch"}
+    assert config_entry.data[CONF_EMAIL] == OLD_EMAIL
+    assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
+    client_class.assert_not_called()
 
 
 @pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_REAUTH, SOURCE_RECONFIGURE])
@@ -559,8 +562,8 @@ async def test_reconfigure_form_shows_existing_values_without_password(
 async def test_successful_reconfiguration(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Test credentials, derived data, unique ID, and title are updated."""
-    new_email = "new-resident@example.com"
+    """Test a normalized email match updates credentials and derived title."""
+    new_email = " RESIDENT@EXAMPLE.COM "
     new_password = "new-secret"
     resident_data = {
         "resident": {"prenom": "Bob"},
@@ -637,7 +640,7 @@ async def test_reconfigure_preserves_secrets(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
     """Test an unchanged password and unshown tokens remain stored."""
-    new_email = "changed@example.com"
+    new_email = " RESIDENT@EXAMPLE.COM "
 
     with (
         patch(
@@ -657,6 +660,7 @@ async def test_reconfigure_preserves_secrets(
 
     assert result["type"] is FlowResultType.ABORT
     assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
+    assert config_entry.data[CONF_EMAIL] == new_email
     assert config_entry.data["access_token"] == "hidden-token"
     client_class.assert_called_once_with(
         email=new_email,
@@ -756,6 +760,8 @@ def test_flow_translations_cover_fields_and_abort_reasons(filename: str) -> None
         else "Ce logement est déjà configuré"
     )
     assert config["abort"]["already_configured"] == expected_duplicate
+    assert "account_already_configured" in config["abort"]
+    assert "account_mismatch" in config["error"]
     for step in ("user", "reauth_confirm", "reconfigure"):
         assert set(config["step"][step]["data"]) == {CONF_EMAIL, CONF_PASSWORD}
         assert set(config["step"][step]["data_description"]) == {CONF_EMAIL, CONF_PASSWORD}

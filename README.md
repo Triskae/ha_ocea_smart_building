@@ -68,7 +68,8 @@ dwelling subentry for the selected dwelling. If your account has one accessible
 dwelling, it is selected automatically. If several are accessible, choose which
 one to monitor. To monitor another dwelling on the same account, open the
 integration entry and select **Add dwelling**; you do not need to enter the
-credentials again. A dwelling can only be added once. The displayed occupation
+credentials again. OCEA dwelling and PDS identifiers are globally unique; a
+dwelling can only be added once, even if several accounts can access it. The displayed occupation
 status is indicative, based on the dates supplied by OCEA, and does not
 determine access.
 
@@ -181,13 +182,15 @@ the repository. Do not share token output:
 
 Open Settings → Devices & Services → OCEA Smart Building, then select the native **Reconfigure** action.
 
-- The current email address is prefilled and can be changed.
+- The current email address is prefilled. The same address must be used;
+  differences in capitalization and surrounding whitespace are accepted.
+  Add a separate integration entry to use another OCEA account.
 - The stored password is never displayed. Leave the password field unchanged to keep it, or enter a new password to replace it.
 - Credentials are validated with OCEA before changes are saved.
 - Home Assistant reloads the integration only when the validated configuration has actually changed.
 
-If Home Assistant requests reauthentication, sign in with the OCEA account that
-can access the configured dwellings. A successful reauthentication also
+If Home Assistant requests reauthentication, sign in with the same OCEA account
+used for the entry. A successful reauthentication also
 refreshes the account entry name. Reauthentication and reconfiguration retain
 all configured dwellings. If a dwelling is missing or no longer accessible,
 restore access with OCEA and retry.
@@ -201,8 +204,11 @@ Recorder statistics intact.
 Existing single-dwelling entries migrate to the account-plus-subentry structure
 without changing entity unique IDs or Recorder statistic IDs. If several older
 entries use the same OCEA account, Home Assistant transfers their dwellings to
-one account entry. After the transfer, review that account entry and remove any
-older entry that remains in a failed-setup state.
+one account entry.
+The older entry appears as a migration error after a successful transfer; check
+that the account contains all expected dwellings before removing it. If the
+transfer fails, for example because the destination history cache differs, do
+not remove the older entry or its cache: resolve the conflict first.
 
 ## Energy dashboard
 

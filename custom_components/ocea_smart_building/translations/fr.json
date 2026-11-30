@@ -50,9 +50,11 @@
       "cannot_connect": "Impossible de se connecter au serveur OCEA",
       "no_occupation": "Aucun logement trouvé pour ce compte",
       "no_dwelling_access": "Le logement recherché est introuvable ou inaccessible avec ce compte.",
+      "account_mismatch": "Utilisez l'adresse email du compte OCEA déjà configuré. Pour utiliser un autre compte, ajoutez-le séparément.",
       "unknown": "Erreur inattendue"
     },
     "abort": {
+      "account_already_configured": "Ce compte OCEA est déjà configuré",
       "already_configured": "Ce logement est déjà configuré",
       "unique_id_mismatch": "Le logement ne correspond pas à celui déjà configuré.",
       "reconfigure_successful": "La reconfiguration a réussi",

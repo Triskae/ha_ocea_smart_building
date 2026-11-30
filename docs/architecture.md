@@ -141,7 +141,7 @@ retrieves the typed resident, and checks dwelling access before saving anything.
 It creates an account-level config entry and its first dwelling subentry;
 additional dwellings can be added through the subentry flow without re-entering
 credentials. Reauthentication and reconfiguration remain account-level and
-preserve the configured dwellings while updating the title from validated
+require the same normalized email and preserve the configured dwellings while updating the title from validated
 resident data. Reconfiguration keeps the stored password hidden and applies
 changes through `data_updates` so unrelated entry data is retained.
 
@@ -155,6 +155,13 @@ meter's current-month readings on the five-hour interval. Entity platforms
 expose leak estimates and alerts to Home Assistant, while each history manager
 imports dated water and CETC PDS readings and separate dwelling water and CETC
 readings as external statistics.
+A parent with no dwellings remains loaded and listens for additions.
+
+Legacy entries using the same account are transferred to subentries of one
+parent. Home Assistant marks each transferred secondary entry as
+`MIGRATION_ERROR`; users should verify the parent before removing that legacy
+entry. Cache migration refuses to discard a source cache when its destination
+contains different data.
 Dwelling fluid discovery does not depend on PDS discovery and uses the same
 supported-fluid metadata. The front-end identifies the thermal fluid as `Cetc` and
 maps it to kWh; the client classifies generic, water, RFC and unclassified
@@ -276,6 +283,8 @@ in `test_config_flow.py` and `test_setup.py`; coordinator and sensor behavior in
   as a migration, not a cosmetic refactor.
 - The account config-entry unique ID is a hash of the normalized email, not the
   email itself; each dwelling subentry's unique ID is its OCEA dwelling ID.
+- OCEA dwelling (`local_id`) and PDS identifiers are globally unique, so
+  dwelling deduplication and the existing history-cache keys remain global.
 - A dwelling subentry owns its coordinator, entities and history cache. Removing
   one subentry must not remove another dwelling's cache or Recorder statistics.
 - PDS discovery is cached for the lifetime of the loaded entry. Reload the

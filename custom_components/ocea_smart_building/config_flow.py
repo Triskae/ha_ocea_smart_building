@@ -90,6 +90,19 @@ def _configured_local_ids(hass: HomeAssistant) -> set[str]:
     return local_ids
 
 
+def _account_is_configured(hass: HomeAssistant, email: str) -> bool:
+    """Return whether this account already has an entry, including legacy entries."""
+    account_id = account_unique_id(email)
+    return any(
+        entry.unique_id == account_id
+        or (
+            isinstance((stored_email := entry.data.get(CONF_EMAIL)), str)
+            and account_unique_id(stored_email) == account_id
+        )
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
 def _subentry_data(local_id: str, title: str) -> dict[str, object]:
     """Build the public config-flow shape for one dwelling subentry."""
     return {
@@ -141,8 +154,11 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _create_account_entry(self, local_id: str) -> FlowResult:
         """Create an account entry and its first validated dwelling subentry."""
-        await self.async_set_unique_id(account_unique_id(self._pending_data[CONF_EMAIL]))
-        self._abort_if_unique_id_configured()
+        email = self._pending_data[CONF_EMAIL]
+        await self.async_set_unique_id(account_unique_id(email))
+        self._abort_if_unique_id_configured(error="account_already_configured")
+        if _account_is_configured(self.hass, email):
+            return self.async_abort(reason="account_already_configured")
         if local_id in _configured_local_ids(self.hass):
             return self.async_abort(reason="already_configured")
         data = self._pending_data
@@ -293,7 +309,12 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
 
-        if user_input is not None:
+        if user_input is not None and account_unique_id(
+            user_input[CONF_EMAIL]
+        ) != account_unique_id(entry.data[CONF_EMAIL]):
+            errors["base"] = "account_mismatch"
+
+        if user_input is not None and not errors:
             session = async_create_clientsession(
                 self.hass,
                 auto_cleanup=False,
@@ -383,6 +404,10 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             if password == PASSWORD_NOT_CHANGED:
                 password = entry.data[CONF_PASSWORD]
 
+            if account_unique_id(email) != account_unique_id(entry.data[CONF_EMAIL]):
+                errors["base"] = "account_mismatch"
+
+        if user_input is not None and not errors:
             session = async_create_clientsession(
                 self.hass,
                 auto_cleanup=False,
@@ -475,9 +500,7 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Select and validate a dwelling using the parent account."""
         entry = self._get_entry()
-        configured_ids = {
-            subentry.data[CONF_LOCAL_ID] for subentry in entry.subentries.values()
-        }
+        configured_ids = _configured_local_ids(self.hass)
         if user_input is not None:
             local_id = user_input[CONF_LOCAL_ID]
             if local_id not in {option["value"] for option in self._dwelling_options}:
@@ -507,11 +530,10 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
             await client.validate_credentials()
             resident = await client.get_resident()
             accessible = await _accessible_dwellings(client, resident.dwellings)
-            globally_configured = _configured_local_ids(self.hass) - configured_ids
             available = [
                 dwelling
                 for dwelling in accessible
-                if dwelling.local_id not in configured_ids | globally_configured
+                if dwelling.local_id not in configured_ids
             ]
             options: list[tuple[OCEADwelling, str | None]] = []
             for dwelling in available:

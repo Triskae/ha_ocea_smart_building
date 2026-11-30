@@ -6,10 +6,11 @@ import asyncio
 import logging
 from dataclasses import replace
 from decimal import Decimal
+from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
 from homeassistant.const import (
     CONF_EMAIL,
     CONF_PASSWORD,
@@ -17,6 +18,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from yarl import URL
@@ -133,6 +135,164 @@ async def test_migrate_entry_rejects_duplicate_dwelling(hass: HomeAssistant) -> 
     assert entry.version == 2
     assert entry.unique_id == "local-123"
     assert entry.data[CONF_LOCAL_ID] == "local-123"
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_migrate_multiple_entries_and_retry(hass: HomeAssistant) -> None:
+    """Transfer a second legacy dwelling without losing its registries or cache."""
+    email = "resident@example.com"
+    first = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id="local-a",
+        data={CONF_EMAIL: email, CONF_PASSWORD: "secret", CONF_LOCAL_ID: "local-a"},
+    )
+    second = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id="local-b",
+        data={CONF_EMAIL: email, CONF_PASSWORD: "secret", CONF_LOCAL_ID: "local-b"},
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    cache = {"meters": {"existing": {"cursor": "2024-01-01"}}}
+    await history_store(hass, second.entry_id).async_save(cache)
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=second.entry_id,
+        identifiers={(DOMAIN, "local-b_pds")},
+    )
+    registry = er.async_get(hass)
+    entity = registry.async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        f"{DOMAIN}_local-b_pds_fuite_detectee",
+        config_entry=second,
+        device_id=device.id,
+    )
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True) as client,
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        client.return_value.get_pds.return_value = []
+        client.return_value.get_appareils.return_value = []
+        client.return_value.get_consumptions.return_value = []
+        await hass.config_entries.async_setup(first.entry_id)
+        await hass.async_block_till_done()
+        if second.state is ConfigEntryState.NOT_LOADED:
+            assert not await hass.config_entries.async_setup(second.entry_id)
+            await hass.async_block_till_done()
+
+        assert second.state is ConfigEntryState.MIGRATION_ERROR
+        assert first.state is ConfigEntryState.LOADED
+        assert {item.data[CONF_LOCAL_ID] for item in first.subentries.values()} == {
+            "local-a",
+            "local-b",
+        }
+        subentry = next(
+            item for item in first.subentries.values() if item.data[CONF_LOCAL_ID] == "local-b"
+        )
+        migrated_entity = registry.async_get(entity.entity_id)
+        assert migrated_entity.unique_id == entity.unique_id
+        assert migrated_entity.config_entry_id == first.entry_id
+        assert migrated_entity.config_subentry_id == subentry.subentry_id
+        migrated_device = device_registry.async_get(device.id)
+        assert migrated_device.config_entries == {first.entry_id}
+        assert migrated_device.config_entries_subentries[first.entry_id] == {
+            subentry.subentry_id
+        }
+        assert await history_store(hass, history_storage_key("local-b")).async_load() == cache
+        assert await history_store(hass, second.entry_id).async_load() is None
+        assert not await async_migrate_entry(hass, second)
+        assert len(first.subentries) == 2
+        assert len(first.runtime_data.dwellings) == 2
+        assert await hass.config_entries.async_unload(first.entry_id)
+
+
+async def test_migration_preserves_different_destination_cache(hass: HomeAssistant) -> None:
+    """A conflicting cache must not be overwritten or discarded."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id="local",
+        data={CONF_EMAIL: "resident@example.com", CONF_LOCAL_ID: "local"},
+    )
+    entry.add_to_hass(hass)
+    source = {"meters": {"legacy": {}}}
+    destination = {"meters": {"existing": {}}}
+    await history_store(hass, entry.entry_id).async_save(source)
+    await history_store(hass, history_storage_key("local")).async_save(destination)
+
+    assert not await async_migrate_entry(hass, entry)
+    assert entry.version == 2
+    assert not entry.subentries
+    assert await history_store(hass, entry.entry_id).async_load() == source
+    assert await history_store(hass, history_storage_key("local")).async_load() == destination
+
+
+async def test_migration_does_not_transfer_another_accounts_dwelling(
+    hass: HomeAssistant,
+) -> None:
+    """A globally identified dwelling already configured by another account stays intact."""
+    owner = _account_entry(email="owner@example.com")
+    owner.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id="local",
+        data={CONF_EMAIL: "other@example.com", CONF_LOCAL_ID: "local"},
+    )
+    entry.add_to_hass(hass)
+    source = {"meters": {"legacy": {}}}
+    await history_store(hass, entry.entry_id).async_save(source)
+
+    assert not await async_migrate_entry(hass, entry)
+    assert not entry.subentries
+    assert len(owner.subentries) == 1
+    assert await history_store(hass, entry.entry_id).async_load() == source
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_parent_remains_loaded_when_last_dwelling_is_removed(
+    hass: HomeAssistant,
+) -> None:
+    """A parent with zero dwellings stays loaded and can accept a new subentry."""
+    entry = _account_entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock()
+    client.get_pds.return_value = []
+    client.get_appareils.return_value = []
+    client.get_consumptions.return_value = []
+
+    with (
+        patch(
+            "custom_components.ocea_smart_building.OCEAApiClient",
+            return_value=client,
+        ),
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        subentry_id = next(iter(entry.subentries))
+        assert hass.config_entries.async_remove_subentry(entry, subentry_id)
+        await hass.async_block_till_done()
+
+        assert entry.state.name == "LOADED"
+        assert not entry.runtime_data.dwellings
+        assert entry.update_listeners
+
+        assert hass.config_entries.async_add_subentry(
+            entry,
+            ConfigSubentry(
+                data=MappingProxyType({CONF_LOCAL_ID: "local"}),
+                subentry_type=SUBENTRY_TYPE_DWELLING,
+                title="Logement 1",
+                unique_id="local",
+            ),
+        )
+        await hass.async_block_till_done()
+        assert entry.state.name == "LOADED"
+        assert len(entry.runtime_data.dwellings) == 1
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")

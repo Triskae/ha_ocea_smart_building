@@ -50,9 +50,11 @@
       "cannot_connect": "Cannot connect to OCEA server",
       "no_occupation": "No dwelling found for this account",
       "no_dwelling_access": "The requested dwelling could not be found or accessed with this account.",
+      "account_mismatch": "Use the email address of the configured OCEA account. To use another account, add it separately.",
       "unknown": "Unexpected error"
     },
     "abort": {
+      "account_already_configured": "This OCEA account is already configured",
       "already_configured": "This dwelling is already configured",
       "unique_id_mismatch": "The dwelling does not match the configured dwelling.",
       "reconfigure_successful": "Reconfiguration was successful",
