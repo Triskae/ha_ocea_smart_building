@@ -21,7 +21,9 @@ from custom_components.ocea_smart_building.const import (
     CONF_LOCAL_ID,
     DOMAIN,
     PASSWORD_NOT_CHANGED,
+    SUBENTRY_TYPE_DWELLING,
     UA,
+    account_unique_id,
 )
 from custom_components.ocea_smart_building.ocea import (
     OCEAAddress,
@@ -47,17 +49,25 @@ RESIDENT = OCEAResident.from_api(RESIDENT_DATA)
 
 @pytest.fixture
 def config_entry(hass: HomeAssistant) -> MockConfigEntry:
-    """Create an existing config entry."""
+    """Create an account entry with one dwelling subentry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
         title=OLD_TITLE,
-        unique_id=OLD_LOCAL_ID,
+        unique_id=account_unique_id(OLD_EMAIL),
         data={
             CONF_EMAIL: OLD_EMAIL,
             CONF_PASSWORD: OLD_PASSWORD,
-            CONF_LOCAL_ID: OLD_LOCAL_ID,
             "access_token": "hidden-token",
         },
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: OLD_LOCAL_ID},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Logement 1",
+                "unique_id": OLD_LOCAL_ID,
+            }
+        ],
     )
     entry.add_to_hass(hass)
     return entry
@@ -84,7 +94,11 @@ async def test_user_flow_recovers_from_auth_error(hass: HomeAssistant) -> None:
         assert result["errors"] == {"base": "invalid_auth"}
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["result"].unique_id == OLD_LOCAL_ID
+        assert result["result"].unique_id == account_unique_id(OLD_EMAIL)
+        assert len(result["result"].subentries) == 1
+        subentry = next(iter(result["result"].subentries.values()))
+        assert subentry.data[CONF_LOCAL_ID] == OLD_LOCAL_ID
+        assert CONF_LOCAL_ID not in result["result"].data
         client_class.return_value.get_resident.assert_awaited_once_with()
         await hass.async_block_till_done()
 
@@ -177,6 +191,7 @@ async def test_successful_reauthentication_preserves_entry_data(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
     """Test reauth updates credentials without replacing hidden entry data."""
+    normalized_email = f" {OLD_EMAIL.upper()} "
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -188,7 +203,7 @@ async def test_successful_reauthentication_preserves_entry_data(
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
-                CONF_EMAIL: OLD_EMAIL,
+                CONF_EMAIL: normalized_email,
                 CONF_PASSWORD: "new-secret",
             },
         )
@@ -196,16 +211,17 @@ async def test_successful_reauthentication_preserves_entry_data(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_PASSWORD] == "new-secret"
+    assert config_entry.data[CONF_EMAIL] == normalized_email
     assert config_entry.data["access_token"] == "hidden-token"
-    assert config_entry.unique_id == OLD_LOCAL_ID
+    assert config_entry.unique_id == account_unique_id(OLD_EMAIL)
     schedule_reload.assert_called_once_with(config_entry.entry_id)
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_reauthentication_accepts_another_account_with_dwelling_access(
+async def test_reauthentication_rejects_another_account_with_dwelling_access(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Reauthentication identifies the dwelling, not the email address."""
+    """Access to the same dwelling does not establish the configured identity."""
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -222,10 +238,12 @@ async def test_reauthentication_accepts_another_account_with_dwelling_access(
             },
         )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert config_entry.data[CONF_PASSWORD] == "new-secret"
-    assert config_entry.unique_id == OLD_LOCAL_ID
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "account_mismatch"}
+    assert config_entry.data[CONF_EMAIL] == OLD_EMAIL
+    assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
+    assert config_entry.unique_id == account_unique_id(OLD_EMAIL)
+    client_class.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -283,14 +301,22 @@ async def test_flows_recover_from_errors(
     if source != SOURCE_USER:
         entry = MockConfigEntry(
             domain=DOMAIN,
-            unique_id=OLD_LOCAL_ID,
+            version=3,
+            unique_id=account_unique_id(OLD_EMAIL),
             title=OLD_TITLE,
             data={
                 CONF_EMAIL: OLD_EMAIL,
                 CONF_PASSWORD: OLD_PASSWORD,
-                CONF_LOCAL_ID: OLD_LOCAL_ID,
                 "access_token": "hidden-token",
             },
+            subentries_data=[
+                {
+                    "data": {CONF_LOCAL_ID: OLD_LOCAL_ID},
+                    "subentry_type": SUBENTRY_TYPE_DWELLING,
+                    "title": "Logement 1",
+                    "unique_id": OLD_LOCAL_ID,
+                }
+            ],
         )
         entry.add_to_hass(hass)
         context["entry_id"] = entry.entry_id
@@ -313,7 +339,7 @@ async def test_flows_recover_from_errors(
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
         if source == SOURCE_USER:
             assert result["type"] is FlowResultType.CREATE_ENTRY
-            assert result["result"].unique_id == OLD_LOCAL_ID
+            assert result["result"].unique_id == account_unique_id(OLD_EMAIL)
         else:
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == f"{source}_successful"
@@ -341,10 +367,10 @@ async def test_user_flow_rejects_duplicate_dwelling(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_user_flow_rejects_unmigrated_duplicate_dwelling(
+async def test_user_flow_rejects_unmigrated_duplicate_account(
     hass: HomeAssistant,
 ) -> None:
-    """Entries not yet migrated are still detected by their stored dwelling."""
+    """Legacy entries are matched by account identity rather than local ID."""
     entry = MockConfigEntry(
         domain=DOMAIN, version=1, unique_id=OLD_EMAIL,
         data={CONF_EMAIL: OLD_EMAIL, CONF_LOCAL_ID: OLD_LOCAL_ID},
@@ -356,42 +382,59 @@ async def test_user_flow_rejects_unmigrated_duplicate_dwelling(
         client_class.return_value.get_resident.return_value = RESIDENT
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_EMAIL: "other@example.com", CONF_PASSWORD: OLD_PASSWORD}
+            result["flow_id"], {CONF_EMAIL: OLD_EMAIL.upper(), CONF_PASSWORD: OLD_PASSWORD}
         )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "account_already_configured"
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_same_account_can_add_another_dwelling(hass: HomeAssistant) -> None:
-    """The same account can configure two distinct dwellings."""
+    """The same account can add a second dwelling without entering credentials."""
     existing = MockConfigEntry(
-        domain=DOMAIN, unique_id="first",
-        data={CONF_EMAIL: OLD_EMAIL, CONF_LOCAL_ID: "first"},
+        domain=DOMAIN,
+        version=3,
+        unique_id=account_unique_id(OLD_EMAIL),
+        data={CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD},
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: "first"},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Logement 1",
+                "unique_id": "first",
+            }
+        ],
     )
     existing.add_to_hass(hass)
-    with (
-        patch(
-            "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
-        ) as client_class,
-        patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
-    ):
-        client_class.return_value.get_resident.return_value = RESIDENT
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
+    with patch(
+        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+    ) as client_class:
+        client_class.return_value.get_resident.return_value = OCEAResident.from_api({
+            "occupations": [{"logementId": "first"}, {"logementId": OLD_LOCAL_ID}]
+        })
+        client_class.return_value.get_dwelling_details.side_effect = [
+            OCEADwellingDetails(address=None),
+            OCEADwellingDetails(address=None),
+        ]
+        result = await hass.config_entries.subentries.async_init(
+            (existing.entry_id, SUBENTRY_TYPE_DWELLING),
+            context={"source": SOURCE_USER},
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == OLD_LOCAL_ID
+    assert result["unique_id"] == OLD_LOCAL_ID
+    assert len(existing.subentries) == 2
+    assert {
+        subentry.data[CONF_LOCAL_ID] for subentry in existing.subentries.values()
+    } == {"first", OLD_LOCAL_ID}
+    assert all(CONF_PASSWORD not in subentry.data for subentry in existing.subentries.values())
+    assert client_class.call_args.kwargs["email"] == OLD_EMAIL
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_reconfigure_accepts_account_used_for_another_dwelling(
+async def test_reconfigure_rejects_another_account_with_dwelling_access(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Different dwellings may use the same credentials."""
-    other = MockConfigEntry(domain=DOMAIN, unique_id="another-local")
-    other.add_to_hass(hass)
+    """A different email cannot replace the configured account identity."""
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -404,10 +447,11 @@ async def test_reconfigure_accepts_account_used_for_another_dwelling(
             result["flow_id"],
             {CONF_EMAIL: "other@example.com", CONF_PASSWORD: "replacement"},
         )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert config_entry.data[CONF_EMAIL] == "other@example.com"
-    assert client_class.call_args.kwargs["session"].closed
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "account_mismatch"}
+    assert config_entry.data[CONF_EMAIL] == OLD_EMAIL
+    assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
+    client_class.assert_not_called()
 
 
 @pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_REAUTH, SOURCE_RECONFIGURE])
@@ -421,13 +465,21 @@ async def test_flows_use_validated_dwelling_when_name_missing(
     if source != SOURCE_USER:
         entry = MockConfigEntry(
             domain=DOMAIN,
-            unique_id=OLD_LOCAL_ID,
+            version=3,
+            unique_id=account_unique_id(OLD_EMAIL),
             title=OLD_TITLE,
             data={
                 CONF_EMAIL: OLD_EMAIL,
                 CONF_PASSWORD: OLD_PASSWORD,
-                CONF_LOCAL_ID: OLD_LOCAL_ID,
             },
+            subentries_data=[
+                {
+                    "data": {CONF_LOCAL_ID: OLD_LOCAL_ID},
+                    "subentry_type": SUBENTRY_TYPE_DWELLING,
+                    "title": "Logement 1",
+                    "unique_id": OLD_LOCAL_ID,
+                }
+            ],
         )
         entry.add_to_hass(hass)
         context["entry_id"] = entry.entry_id
@@ -452,8 +504,12 @@ async def test_flows_use_validated_dwelling_when_name_missing(
         else:
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == f"{source}_successful"
-        assert entry.data[CONF_LOCAL_ID] == OLD_LOCAL_ID
-        assert entry.title == f"OCEA - {OLD_LOCAL_ID}"
+        if source == SOURCE_USER:
+            subentry = next(iter(entry.subentries.values()))
+            assert subentry.data[CONF_LOCAL_ID] == OLD_LOCAL_ID
+            assert entry.title == "OCEA Smart Building"
+        else:
+            assert next(iter(entry.subentries.values())).data[CONF_LOCAL_ID] == OLD_LOCAL_ID
         await hass.async_block_till_done()
 
 
@@ -478,7 +534,7 @@ async def test_reauth_preserves_dwelling_and_updates_title(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert config_entry.data[CONF_LOCAL_ID] == OLD_LOCAL_ID
+    assert next(iter(config_entry.subentries.values())).data[CONF_LOCAL_ID] == OLD_LOCAL_ID
     assert config_entry.data["access_token"] == "hidden-token"
     assert config_entry.title == "OCEA - Bob"
 
@@ -506,8 +562,8 @@ async def test_reconfigure_form_shows_existing_values_without_password(
 async def test_successful_reconfiguration(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Test credentials, derived data, unique ID, and title are updated."""
-    new_email = "new-resident@example.com"
+    """Test a normalized email match updates credentials and derived title."""
+    new_email = " RESIDENT@EXAMPLE.COM "
     new_password = "new-secret"
     resident_data = {
         "resident": {"prenom": "Bob"},
@@ -535,10 +591,9 @@ async def test_successful_reconfiguration(
     assert config_entry.data == {
         CONF_EMAIL: new_email,
         CONF_PASSWORD: new_password,
-        CONF_LOCAL_ID: OLD_LOCAL_ID,
         "access_token": "hidden-token",
     }
-    assert config_entry.unique_id == OLD_LOCAL_ID
+    assert config_entry.unique_id == account_unique_id(OLD_EMAIL)
     assert config_entry.title == "OCEA - Bob"
     schedule_reload.assert_called_once_with(config_entry.entry_id)
     assert client_class.call_args.kwargs["session"].closed
@@ -585,7 +640,7 @@ async def test_reconfigure_preserves_secrets(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
     """Test an unchanged password and unshown tokens remain stored."""
-    new_email = "changed@example.com"
+    new_email = " RESIDENT@EXAMPLE.COM "
 
     with (
         patch(
@@ -605,6 +660,7 @@ async def test_reconfigure_preserves_secrets(
 
     assert result["type"] is FlowResultType.ABORT
     assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
+    assert config_entry.data[CONF_EMAIL] == new_email
     assert config_entry.data["access_token"] == "hidden-token"
     client_class.assert_called_once_with(
         email=new_email,
@@ -704,6 +760,8 @@ def test_flow_translations_cover_fields_and_abort_reasons(filename: str) -> None
         else "Ce logement est déjà configuré"
     )
     assert config["abort"]["already_configured"] == expected_duplicate
+    assert "account_already_configured" in config["abort"]
+    assert "account_mismatch" in config["error"]
     for step in ("user", "reauth_confirm", "reconfigure"):
         assert set(config["step"][step]["data"]) == {CONF_EMAIL, CONF_PASSWORD}
         assert set(config["step"][step]["data_description"]) == {CONF_EMAIL, CONF_PASSWORD}
@@ -797,7 +855,8 @@ async def test_user_selects_accessible_dwelling(
             result["flow_id"], {CONF_LOCAL_ID: "second"}
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["result"].data[CONF_LOCAL_ID] == "second"
+        subentry = next(iter(result["result"].subentries.values()))
+        assert subentry.data[CONF_LOCAL_ID] == "second"
         await hass.async_block_till_done()
         assert client.check_dwelling_access.await_count == 3
 
@@ -824,7 +883,7 @@ async def test_existing_dwelling_cannot_be_switched_implicitly(
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {"base": "no_dwelling_access"}
-        assert config_entry.data[CONF_LOCAL_ID] == OLD_LOCAL_ID
+        assert next(iter(config_entry.subentries.values())).data[CONF_LOCAL_ID] == OLD_LOCAL_ID
         assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
         client.get_resident.return_value = RESIDENT
         client.check_dwelling_access.side_effect = None
@@ -885,14 +944,22 @@ async def test_resident_fetch_failure_does_not_save_and_allows_retry(
     if source != SOURCE_USER:
         entry = MockConfigEntry(
             domain=DOMAIN,
-            unique_id=OLD_LOCAL_ID,
+            version=3,
+            unique_id=account_unique_id(OLD_EMAIL),
             title=OLD_TITLE,
             data={
                 CONF_EMAIL: OLD_EMAIL,
                 CONF_PASSWORD: OLD_PASSWORD,
-                CONF_LOCAL_ID: OLD_LOCAL_ID,
                 "access_token": "hidden-token",
             },
+            subentries_data=[
+                {
+                    "data": {CONF_LOCAL_ID: OLD_LOCAL_ID},
+                    "subentry_type": SUBENTRY_TYPE_DWELLING,
+                    "title": "Logement 1",
+                    "unique_id": OLD_LOCAL_ID,
+                }
+            ],
         )
         entry.add_to_hass(hass)
         context["entry_id"] = entry.entry_id
@@ -918,7 +985,7 @@ async def test_resident_fetch_failure_does_not_save_and_allows_retry(
             assert not hass.config_entries.async_entries(DOMAIN)
         else:
             assert entry.data[CONF_PASSWORD] == OLD_PASSWORD
-            assert entry.data[CONF_LOCAL_ID] == OLD_LOCAL_ID
+            assert next(iter(entry.subentries.values())).data[CONF_LOCAL_ID] == OLD_LOCAL_ID
             assert entry.data["access_token"] == "hidden-token"
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
         assert result["type"] is (
@@ -960,7 +1027,8 @@ async def test_detail_forbidden_leaves_single_valid_dwelling(hass: HomeAssistant
             result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["result"].data[CONF_LOCAL_ID] == "second"
+        subentry = next(iter(result["result"].subentries.values()))
+        assert subentry.data[CONF_LOCAL_ID] == "second"
         await hass.async_block_till_done()
 
 

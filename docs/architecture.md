@@ -45,9 +45,9 @@ C4Container
   Rel(core, oceaApi, "Fetches consumption data", "HTTPS/JSON")
 ```
 
-Home Assistant's config-entry store persists validated credentials and the
-discovered dwelling identifier. The integration keeps access and refresh tokens
-in memory; it does not persist them.
+Home Assistant's config-entry store persists validated account credentials;
+each dwelling subentry stores its discovered dwelling identifier. The
+integration keeps access and refresh tokens in memory; it does not persist them.
 
 ## Integration components
 
@@ -57,7 +57,7 @@ C4Component
 
   Container_Boundary(integration, "OCEA Smart Building custom integration") {
     Component(configFlow, "Config flow", "config_flow.py", "Validates credentials and manages setup, reauthentication, and reconfiguration")
-    Component(entrySetup, "Entry lifecycle", "__init__.py", "Creates entry-scoped client resources, loads platforms, and stops history on unload")
+    Component(entrySetup, "Entry lifecycle", "__init__.py", "Creates account-scoped client resources and per-dwelling coordinators and history managers")
     Component(coordinator, "Data update coordinator", "coordinator.py", "Discovers meters, polls OCEA, and normalizes typed readings")
     Component(history, "History manager", "history.py", "Owns its background worker, backfills dwelling and PDS statistics, and updates corrected readings independently of current-data polling")
     Component(entities, "Entity platforms", "sensor.py, binary_sensor.py, entity.py", "Expose water leak estimates and alerts")
@@ -136,23 +136,32 @@ requests for the configured dwelling.
 
 ## Runtime flow
 
-The initial setup, reauthentication, and reconfiguration flows validate the
-submitted credentials through B2C, retrieve the typed resident, and check
-access to the dwelling before saving anything. The client exposes these as
-separate authentication and resident-retrieval operations. Initial setup selects
-an accessible dwelling, while reauthentication and reconfiguration preserve
-the configured dwelling and update the title from validated resident data.
-Reconfiguration keeps the stored password hidden and applies changes through
-`data_updates` so unrelated entry data is retained.
+The initial setup flow validates the submitted credentials through B2C,
+retrieves the typed resident, and checks dwelling access before saving anything.
+It creates an account-level config entry and its first dwelling subentry;
+additional dwellings can be added through the subentry flow without re-entering
+credentials. Reauthentication and reconfiguration remain account-level and
+require the same normalized email and preserve the configured dwellings while updating the title from validated
+resident data. Reconfiguration keeps the stored password hidden and applies
+changes through `data_updates` so unrelated entry data is retained.
 
-When an entry is set up, the integration creates its own Home Assistant-managed
-HTTP session and API client, then starts the coordinator. The first coordinator
-refresh discovers the dwelling's supported water and CETC meters and associated device
-metadata. Meter discovery is cached for the loaded entry. The coordinator then
-fetches dwelling totals and each discovered meter's current-month readings on
-the five-hour interval. Entity platforms expose leak estimates and alerts to Home
-Assistant, while the history manager imports dated water and CETC PDS
-readings and separate dwelling water and CETC readings as external statistics.
+When an account entry is set up, the integration creates one Home
+Assistant-managed HTTP session and API client shared by its dwellings. Each
+dwelling subentry receives its own coordinator and history manager. The first
+coordinator refresh discovers that dwelling's supported water and CETC meters
+and associated device metadata. Meter discovery is cached for the loaded
+dwelling. The coordinator then fetches dwelling totals and each discovered
+meter's current-month readings on the five-hour interval. Entity platforms
+expose leak estimates and alerts to Home Assistant, while each history manager
+imports dated water and CETC PDS readings and separate dwelling water and CETC
+readings as external statistics.
+A parent with no dwellings remains loaded and listens for additions.
+
+Legacy entries using the same account are transferred to subentries of one
+parent. Home Assistant marks each transferred secondary entry as
+`MIGRATION_ERROR`; users should verify the parent before removing that legacy
+entry. Cache migration refuses to discard a source cache when its destination
+contains different data.
 Dwelling fluid discovery does not depend on PDS discovery and uses the same
 supported-fluid metadata. The front-end identifies the thermal fluid as `Cetc` and
 maps it to kWh; the client classifies generic, water, RFC and unclassified
@@ -169,9 +178,10 @@ For a PDS, the identity key hashes the dwelling ID and PDS ID; for a dwelling,
 it hashes the dwelling ID alone. Each external statistic ID combines that key
 with the supported fluid's `fluid_key` and a `consumption` suffix. The IDs do
 not depend on the config-entry ID, cache generation, history start date, device
-serial number or timezone. The private Store uses the config-entry ID in its
-storage key and indexes each series' progress and daily values by its full
-statistic ID. Dwelling water and CETC history requests start at the later of
+serial number or timezone. The private Store uses a hash of the dwelling ID in its storage key and indexes
+each series' progress and daily values by its full statistic ID. This keeps
+cache identity stable when config entries are reorganized without placing a
+resident identifier in the Store key. Dwelling water and CETC history requests start at the later of
 the active occupation and the earliest valid installation date among the
 discovered meters of that fluid.
 The coordinator retains one selected device per PDS, so other devices returned
@@ -193,8 +203,9 @@ coordinator. Entry setup starts the manager and registers `async_stop()` for
 entry unload; `async_stop()` cancels and awaits its worker. The worker uses Home
 Assistant's background-task API, which also cancels it during Home Assistant
 shutdown. It backfills in inclusive periods of up to 90 days, reducing the
-persisted per-series range after an HTTP 413 response. Concurrent history
-requests are capped at three per manager. API and network errors during history
+persisted per-series range after an HTTP 413 response. Concurrent history requests are capped at three per manager, while the shared
+API client also limits concurrent API requests across all dwellings. API and
+network errors during history
 requests leave the series cursor in place and use a persisted exponential retry
 delay. Authentication failures and failures during resident or fluid discovery
 use a global exponential retry delay held in memory. A failed series does not
@@ -230,8 +241,8 @@ endpoints; dwelling and PDS totals may overlap and must not be added together.
 
 | Module | Responsibility |
 | --- | --- |
-| `__init__.py` | Config-entry lifecycle: create the entry-scoped HTTP session and API client, perform the first coordinator refresh, forward platforms, and register history-worker cleanup on unload. |
-| `config_flow.py` | Initial setup, reauthentication, and reconfiguration. Validate credentials with the client, derive the dwelling ID and title from resident data, and persist the validated config. |
+| `__init__.py` | Account-entry lifecycle: create a shared HTTP session and API client, set up per-dwelling coordinators and history managers, forward platforms, and clean up on unload or subentry removal. |
+| `config_flow.py` | Account setup, dwelling subentry setup, reauthentication, and reconfiguration. Validate credentials with the client, derive dwelling IDs and account titles from resident data, and persist validated config. |
 | `coordinator.py` | Discover PDS/meter metadata at startup; fetch and normalize dwelling totals and per-meter readings; expose a typed coordinator payload and translate API failures to Home Assistant update/auth errors. |
 | `history.py` | Own the background-task lifecycle for dwelling and PDS history, persist per-series progress, and enqueue external Recorder statistics. |
 | `entity.py` | Shared coordinator entity base, device metadata, and stable unique-ID construction for dwelling and meter entities. |
@@ -250,10 +261,10 @@ in `test_config_flow.py` and `test_setup.py`; coordinator and sensor behavior in
 
 ## Boundaries and invariants
 
-- The integration owns the lifetime of the Home Assistant-created session;
-  `OCEAApiClient` and `OCEAAuthentication` use it but do not close it. Config
-  flows use their own isolated sessions so cookies are not shared across
-  accounts or flow attempts.
+- One account entry owns the lifetime of its Home Assistant-created session and
+  shares its client across dwelling subentries; `OCEAApiClient` and
+  `OCEAAuthentication` use it but do not close it. Config flows use their own
+  isolated sessions so cookies are not shared across accounts or flow attempts.
 - Preserve the browser-compatible B2C flow, including cookie handling, PKCE,
   redirect parsing, and the User-Agent prefix. Authentication changes require
   focused client tests.
@@ -270,7 +281,12 @@ in `test_config_flow.py` and `test_setup.py`; coordinator and sensor behavior in
 - Entity unique IDs are derived from the dwelling and, for meter entities, the
   PDS identifier. Changing this scheme can orphan existing entities; treat it
   as a migration, not a cosmetic refactor.
-- Config-entry unique IDs are dwelling IDs, not account email addresses.
+- The account config-entry unique ID is a hash of the normalized email, not the
+  email itself; each dwelling subentry's unique ID is its OCEA dwelling ID.
+- OCEA dwelling (`local_id`) and PDS identifiers are globally unique, so
+  dwelling deduplication and the existing history-cache keys remain global.
+- A dwelling subentry owns its coordinator, entities and history cache. Removing
+  one subentry must not remove another dwelling's cache or Recorder statistics.
 - PDS discovery is cached for the lifetime of the loaded entry. Reload the
   integration to synchronize meter additions or removals.
 - Keep the polling interval at five hours unless a separately requested and

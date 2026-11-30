@@ -6,8 +6,9 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientSession
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -30,6 +31,9 @@ from .ocea.models import (
     OCEAUnclassifiedConsumptionData,
     OCEAWaterConsumptionData,
 )
+
+if TYPE_CHECKING:
+    from .history import OCEAHistoryManager
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,4 +285,23 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         return totals
 
 
-OCEAConfigEntry = ConfigEntry[OCEADataUpdateCoordinator]
+@dataclass(slots=True)
+class OCEADwellingRuntime:
+    """Runtime resources owned by one dwelling subentry."""
+
+    subentry_id: str
+    local_id: str
+    coordinator: OCEADataUpdateCoordinator
+    history: OCEAHistoryManager
+
+
+@dataclass(slots=True)
+class OCEAAccountRuntime:
+    """Shared account resources and independently managed dwellings."""
+
+    session: ClientSession
+    client: OCEAApiClient
+    dwellings: dict[str, OCEADwellingRuntime]
+
+
+OCEAConfigEntry = ConfigEntry[OCEAAccountRuntime]

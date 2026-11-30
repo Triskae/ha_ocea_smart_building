@@ -63,15 +63,20 @@ Settings → Devices & Services → Add Integration → "OCEA Smart Building"
 - **Email**: your OCEA resident portal email
 - **Password**: your OCEA password
 
-If your account has one accessible dwelling, it is selected automatically. If
-several are accessible, choose the dwelling to monitor. Add the integration again
-to monitor another dwelling with the same account. Each dwelling can only be
-added once. The displayed occupation status is indicative, based on the dates
-supplied by OCEA, and does not determine access.
+The integration creates one Home Assistant entry for the OCEA account and a
+dwelling subentry for the selected dwelling. If your account has one accessible
+dwelling, it is selected automatically. If several are accessible, choose which
+one to monitor. To monitor another dwelling on the same account, open the
+integration entry and select **Add dwelling**; you do not need to enter the
+credentials again. OCEA dwelling and PDS identifiers are globally unique; a
+dwelling can only be added once, even if several accounts can access it. The displayed occupation
+status is indicative, based on the dates supplied by OCEA, and does not
+determine access.
 
-The integration's System Health page aggregates update status and per-meter
-reading availability across all loaded entries. After a failed update, cached
-readings for that entry are counted as unavailable until its next successful update.
+The integration's System Health page reports update status per configured
+dwelling and aggregates per-meter reading availability across loaded account
+entries. After a failed update, cached readings for that dwelling are counted as
+unavailable until its next successful update.
 
 ### Water meters
 
@@ -177,20 +182,33 @@ the repository. Do not share token output:
 
 Open Settings → Devices & Services → OCEA Smart Building, then select the native **Reconfigure** action.
 
-- The current email address is prefilled and can be changed.
+- The current email address is prefilled. The same address must be used;
+  differences in capitalization and surrounding whitespace are accepted.
+  Add a separate integration entry to use another OCEA account.
 - The stored password is never displayed. Leave the password field unchanged to keep it, or enter a new password to replace it.
 - Credentials are validated with OCEA before changes are saved.
 - Home Assistant reloads the integration only when the validated configuration has actually changed.
 
-If Home Assistant requests reauthentication, sign in with an OCEA account that
-can access the configured dwelling. A successful
-reauthentication also refreshes the entry name from the account. Both
-reauthentication and reconfiguration retain the selected dwelling. If it is
-missing or no longer accessible, restore access with OCEA and retry.
+If Home Assistant requests reauthentication, sign in with the same OCEA account
+used for the entry. A successful reauthentication also
+refreshes the account entry name. Reauthentication and reconfiguration retain
+all configured dwellings. If a dwelling is missing or no longer accessible,
+restore access with OCEA and retry.
 
-To monitor a different dwelling, add another integration entry. Removing an
-entry also removes its devices and entities: review automations, dashboards and
-other references before removal. Imported Recorder statistics are not deleted.
+Removing a dwelling subentry removes its devices and entities and its private
+history cache; imported Recorder statistics are not deleted. Review automations,
+dashboards and other references before removal. Removing the account entry
+removes all of its dwelling subentries and their caches, but also leaves
+Recorder statistics intact.
+
+Existing single-dwelling entries migrate to the account-plus-subentry structure
+without changing entity unique IDs or Recorder statistic IDs. If several older
+entries use the same OCEA account, Home Assistant transfers their dwellings to
+one account entry.
+The older entry appears as a migration error after a successful transfer; check
+that the account contains all expected dwellings before removing it. If the
+transfer fails, for example because the destination history cache differs, do
+not remove the older entry or its cache: resolve the conflict first.
 
 ## Energy dashboard
 
@@ -277,6 +295,10 @@ page can help identify connection or meter-reading failures.
 
 If history synchronization encounters an unexpected error, it logs the error
 and retries automatically; historical statistics may be delayed.
+
+You can download diagnostics from the integration menu in Settings → Devices &
+Services. They omit credentials and dwelling or meter identifiers, but include
+consumption data; review the file before sharing it.
 
 Debug logging can also be enabled:
 

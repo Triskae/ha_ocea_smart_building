@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
@@ -14,6 +15,7 @@ from urllib.parse import quote
 
 from aiohttp import ClientSession, ClientTimeout
 
+from ..const import MAX_CONCURRENT_API_REQUESTS
 from .auth import OCEAAuthentication
 from .const import API_BASE, B2C_REDIRECT_URI
 from .exceptions import OCEAApiError, OCEAAuthError
@@ -69,6 +71,12 @@ class OCEAApiClient:
         self._session = session
         self._auth = OCEAAuthentication(session, email, password, user_agent)
         self._diagnostic_key = secrets.token_bytes(16)
+        self._request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_API_REQUESTS)
+
+    @property
+    def is_authenticated(self) -> bool:
+        """Return whether the client currently holds an access token."""
+        return self._auth.access_token is not None
 
     async def _api_request(
         self,
@@ -94,7 +102,7 @@ class OCEAApiClient:
             }
             if method == "POST":
                 headers["Content-Type"] = "application/json"
-            async with self._session.request(
+            async with self._request_semaphore, self._session.request(
                 method,
                 f"{API_BASE}{path}",
                 headers=headers,
