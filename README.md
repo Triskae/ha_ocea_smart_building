@@ -63,15 +63,20 @@ Settings → Devices & Services → Add Integration → "OCEA Smart Building"
 - **Email**: your OCEA resident portal email
 - **Password**: your OCEA password
 
-If your account has one accessible dwelling, it is selected automatically. If
-several are accessible, choose the dwelling to monitor. Add the integration again
-to monitor another dwelling with the same account. Each dwelling can only be
-added once. The displayed occupation status is indicative, based on the dates
-supplied by OCEA, and does not determine access.
+The integration creates one Home Assistant entry for the OCEA account and a
+dwelling subentry for the selected dwelling. If your account has one accessible
+dwelling, it is selected automatically. If several are accessible, choose which
+one to monitor. To monitor another dwelling on the same account, open the
+integration entry and select **Add dwelling**; you do not need to enter the
+credentials again. OCEA dwelling and PDS identifiers are globally unique; a
+dwelling can only be added once, even if several accounts can access it. The displayed occupation
+status is indicative, based on the dates supplied by OCEA, and does not
+determine access.
 
-The integration's System Health page aggregates update status and per-meter
-reading availability across all loaded entries. After a failed update, cached
-readings for that entry are counted as unavailable until its next successful update.
+The integration's System Health page reports update status per configured
+dwelling and aggregates per-meter reading availability across loaded account
+entries. After a failed update, cached readings for that dwelling are counted as
+unavailable until its next successful update.
 
 ### Water meters
 
@@ -177,20 +182,33 @@ the repository. Do not share token output:
 
 Open Settings → Devices & Services → OCEA Smart Building, then select the native **Reconfigure** action.
 
-- The current email address is prefilled and can be changed.
+- The current email address is prefilled. The same address must be used;
+  differences in capitalization and surrounding whitespace are accepted.
+  Add a separate integration entry to use another OCEA account.
 - The stored password is never displayed. Leave the password field unchanged to keep it, or enter a new password to replace it.
 - Credentials are validated with OCEA before changes are saved.
 - Home Assistant reloads the integration only when the validated configuration has actually changed.
 
-If Home Assistant requests reauthentication, sign in with an OCEA account that
-can access the configured dwelling. A successful
-reauthentication also refreshes the entry name from the account. Both
-reauthentication and reconfiguration retain the selected dwelling. If it is
-missing or no longer accessible, restore access with OCEA and retry.
+If Home Assistant requests reauthentication, sign in with the same OCEA account
+used for the entry. A successful reauthentication also
+refreshes the account entry name. Reauthentication and reconfiguration retain
+all configured dwellings. If a dwelling is missing or no longer accessible,
+restore access with OCEA and retry.
 
-To monitor a different dwelling, add another integration entry. Removing an
-entry also removes its devices and entities: review automations, dashboards and
-other references before removal. Imported Recorder statistics are not deleted.
+Removing a dwelling subentry removes its devices and entities and its private
+history cache; imported Recorder statistics are not deleted. Review automations,
+dashboards and other references before removal. Removing the account entry
+removes all of its dwelling subentries and their caches, but also leaves
+Recorder statistics intact.
+
+Existing single-dwelling entries migrate to the account-plus-subentry structure
+without changing entity unique IDs or Recorder statistic IDs. If several older
+entries use the same OCEA account, Home Assistant transfers their dwellings to
+one account entry.
+The older entry appears as a migration error after a successful transfer; check
+that the account contains all expected dwellings before removing it. If the
+transfer fails, for example because the destination history cache differs, do
+not remove the older entry or its cache: resolve the conflict first.
 
 ## Energy dashboard
 
@@ -217,13 +235,18 @@ and that PDS's selected meter installation date. A unique current occupation is
 required; missing or ambiguous start dates prevent backfill.
 
 The history manager runs separately from the five-hour current-data coordinator.
-It backfills completed days in periods of up to 90 days per series, reducing the
-period if the server responds with HTTP 413. Once caught up, it checks the last
-three completed days daily and revisits older periods weekly. A correction is
+It backfills completed days in inclusive periods ending at the end of each
+calendar year, bounded by the last completed day. If the server responds with
+HTTP 413, it reduces the requested range and persists that technical limit for
+the series; subsequent requests continue from the day after the last successful
+period. Once caught up, it checks the last three completed days daily and
+revisits older periods weekly using the same annual boundaries. A correction is
 applied when its period is rechecked; the time for a full pass depends on the
-amount of history. Missing readings are not estimated, and an omitted date is not
-treated as zero or as a deletion. Earlier readings from a replaced meter may not
-be requested from OCEA, but already imported readings are retained.
+amount of history. Missing readings are not estimated, and an omitted date is
+not treated as zero or as a deletion. Earlier readings from a replaced meter
+may not be requested from OCEA, but already imported readings are retained.
+The shared calendar-boundary calculation also supports monthly periods for
+possible future comfort history, but comfort data is not currently fetched.
 
 The integration uses `Europe/Paris` as its calendar convention; OCEA's actual
 aggregation timezone is not established. Daily values are assigned to the last
