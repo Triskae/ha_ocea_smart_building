@@ -80,7 +80,9 @@ def main() -> None:
             raise ValueError(f"Missing fixture provenance: {relative}")
         ref = fixture_schema_ref(operations[fixture["operationId"]], fixture, spec)
         schema = {**spec, "$ref": ref}
-        Draft202012Validator(schema).validate(json.loads(path.read_text(encoding="utf-8")))
+        Draft202012Validator(
+            schema, format_checker=Draft202012Validator.FORMAT_CHECKER
+        ).validate(json.loads(path.read_text(encoding="utf-8")))
     if seen != {path.resolve() for path in FIXTURES.rglob("*.json")}:
         raise ValueError("Every JSON fixture must be listed in the manifest")
     print(f"Validated {len(seen)} API fixture(s)")

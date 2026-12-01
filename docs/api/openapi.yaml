@@ -429,7 +429,7 @@ components:
             id:
               type: [string, 'null']
               format: uuid
-              description: Stable resident UUID v4 identifier observed in resident responses.
+              description: UUID v4 resident identifier observed in resident responses; stability is not established by this observation alone.
             nom: {type: [string, 'null']}
             prenom:
               type: [string, 'null']
@@ -497,7 +497,7 @@ components:
             id:
               type: [string, 'null']
               format: uuid
-              description: Stable dwelling UUID v4 identifier observed in dwelling responses.
+              description: Dwelling identifier; UUID v4 is reported for observed OCEA identifiers.
             adresse:
               type: [object, 'null']
               description: >-
@@ -574,7 +574,7 @@ components:
       properties:
         id:
           type: [string, integer, 'null']
-          description: OCEA PDS resource identifier. It is alphanumeric such as ID-796, not a UUID.
+          description: OCEA PDS resource identifier; it is not the UUID PDS code. The client also accepts integers.
         code:
           type: [string, 'null']
           format: uuid

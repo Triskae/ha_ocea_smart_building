@@ -12,7 +12,7 @@ from typing import Literal, NotRequired, TypedDict, TypeGuard, cast
 from uuid import UUID
 
 from .const import OCEA_TIME_ZONE
-from .exceptions import OCEAApiError
+from .exceptions import OCEAApiError, OCEAResidentIdentityError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -481,6 +481,21 @@ class OCEAResident:
     name: str
     dwellings: tuple[OCEADwelling, ...]
     resident_id: str | None = None
+    resident_id_present: bool = field(default=True, compare=False)
+
+    def require_resident_id(self) -> str:
+        """Return the canonical resident identity or report an invalid response."""
+        if not self.resident_id_present:
+            raise OCEAResidentIdentityError("Resident identifier is missing")
+        if self.resident_id is None:
+            raise OCEAResidentIdentityError("Resident identifier is null")
+        try:
+            parsed = UUID(self.resident_id)
+        except ValueError as err:
+            raise OCEAResidentIdentityError("Malformed resident identifier") from err
+        if parsed.version != 4:
+            raise OCEAResidentIdentityError("Resident identifier is not UUID v4")
+        return str(parsed)
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAResident:
@@ -492,9 +507,10 @@ class OCEAResident:
         name = resident.get("prenom", "")
         if not isinstance(name, str):
             raise OCEAApiError("Invalid resident name")
-        resident_id = _optional_uuid_v4(
-            resident, "id", "resident identifier"
-        )
+        try:
+            resident_id = _optional_uuid_v4(resident, "id", "resident identifier")
+        except OCEAApiError as err:
+            raise OCEAResidentIdentityError(str(err)) from err
         raw_occupations = data.get("occupations", [])
         if not isinstance(raw_occupations, list):
             raise OCEAApiError("Invalid occupations response")
@@ -514,6 +530,7 @@ class OCEAResident:
                 for local_id, occupations in dwellings.items()
             ),
             resident_id=resident_id,
+            resident_id_present="id" in resident,
         )
 
 

@@ -140,28 +140,35 @@ The initial setup flow validates the submitted credentials through B2C,
 retrieves the typed resident, and checks dwelling access before saving anything.
 It creates an account-level config entry and its first dwelling subentry;
 additional dwellings can be added through the subentry flow without re-entering
-credentials. Reauthentication and reconfiguration remain account-level and
-require the same normalized email and preserve the configured dwellings while updating the title from validated
-resident data. Reconfiguration keeps the stored password hidden and applies
+credentials. The account entry uses the validated resident UUID v4 as its unique
+ID. Reauthentication and reconfiguration compare this identity, preserve the
+configured dwellings, and update the title from validated resident data.
+During initial migration only the original email can be used until identity is
+established. Reconfiguration keeps the stored password hidden and applies
 changes through `data_updates` so unrelated entry data is retained.
 
 When an account entry is set up, the integration creates one Home
-Assistant-managed HTTP session and API client shared by its dwellings. Each
+Assistant-managed HTTP session and API client shared by its dwellings, and
+validates account authentication even if there are no dwellings. Each
 dwelling subentry receives its own coordinator and history manager. The first
 coordinator refresh discovers that dwelling's supported water and CETC meters
 and associated device metadata. Meter discovery is cached for the loaded
-dwelling. The coordinator then fetches dwelling totals and each discovered
+dwelling. A failed initial discovery is retried by that dwelling's coordinator,
+without blocking other dwellings; its entities are added when discovery succeeds.
+The coordinator then fetches dwelling totals and each discovered
 meter's current-month readings on the five-hour interval. Entity platforms
 expose leak estimates and alerts to Home Assistant, while each history manager
 imports dated water and CETC PDS readings and separate dwelling water and CETC
 readings as external statistics.
 A parent with no dwellings remains loaded and listens for additions.
 
-Legacy entries using the same account are transferred to subentries of one
-parent. Home Assistant marks each transferred secondary entry as
-`MIGRATION_ERROR`; users should verify the parent before removing that legacy
-entry. Cache migration refuses to discard a source cache when its destination
-contains different data.
+Published v1 entries migrate in place; no entries are merged or deleted. A
+private journal records the intended subentry and registry associations before
+changes. Since Home Assistant saves its entry, entity and device registries
+independently, migration is confirmed only after a restart reloads a coherent
+state. Ambiguous missing subentries, missing or corrupt journals and collisions
+block migration without reconstructing or deleting data. The user's backup is
+the recovery path when the persisted state cannot establish what occurred.
 Dwelling fluid discovery does not depend on PDS discovery and uses the same
 supported-fluid metadata. The front-end identifies the thermal fluid as `Cetc` and
 maps it to kWh; the client classifies generic, water, RFC and unclassified
@@ -281,8 +288,9 @@ in `test_config_flow.py` and `test_setup.py`; coordinator and sensor behavior in
 - Entity unique IDs are derived from the dwelling and, for meter entities, the
   PDS identifier. Changing this scheme can orphan existing entities; treat it
   as a migration, not a cosmetic refactor.
-- The account config-entry unique ID is a hash of the normalized email, not the
-  email itself; each dwelling subentry's unique ID is its OCEA dwelling ID.
+- The account config-entry unique ID is the validated resident UUID v4; each
+  dwelling subentry's unique ID is its OCEA dwelling ID. Home Assistant entry
+  and subentry IDs remain separate from both identifiers.
 - OCEA dwelling (`local_id`) and PDS identifiers are globally unique, so
   dwelling deduplication and the existing history-cache keys remain global.
 - A dwelling subentry owns its coordinator, entities and history cache. Removing

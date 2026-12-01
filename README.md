@@ -182,9 +182,9 @@ the repository. Do not share token output:
 
 Open Settings → Devices & Services → OCEA Smart Building, then select the native **Reconfigure** action.
 
-- The current email address is prefilled. The same address must be used;
-  differences in capitalization and surrounding whitespace are accepted.
-  Add a separate integration entry to use another OCEA account.
+- The current email address is prefilled. A changed email can be saved only
+  when OCEA confirms the same resident identifier; another resident requires
+  a separate integration entry.
 - The stored password is never displayed. Leave the password field unchanged to keep it, or enter a new password to replace it.
 - Credentials are validated with OCEA before changes are saved.
 - Home Assistant reloads the integration only when the validated configuration has actually changed.
@@ -201,14 +201,24 @@ dashboards and other references before removal. Removing the account entry
 removes all of its dwelling subentries and their caches, but also leaves
 Recorder statistics intact.
 
-Existing single-dwelling entries migrate to the account-plus-subentry structure
-without changing entity unique IDs or Recorder statistic IDs. If several older
-entries use the same OCEA account, Home Assistant transfers their dwellings to
-one account entry.
-The older entry appears as a migration error after a successful transfer; check
-that the account contains all expected dwellings before removing it. If the
-transfer fails, for example because the destination history cache differs, do
-not remove the older entry or its cache: resolve the conflict first.
+Before upgrading an existing single-dwelling installation, make a Home
+Assistant backup. Published v1 entries migrate in place to the
+account-plus-subentry structure, retaining their entry, entity and device IDs
+and Recorder history. Migration authenticates the original OCEA account and
+requires a valid resident UUID v4. It verifies the separately saved registries
+after a Home Assistant restart; a further restart can be needed if a registry
+must be reconciled. Adding new OCEA accounts remains blocked until pending
+migrations are verified.
+
+If the original credentials no longer work, reauthenticate with the original
+email. If that email can no longer be used, recover access through OCEA; a new
+email alone cannot establish continuity with the old entry. Do not remove the
+old configuration to work around a blocked migration. Conflicting resident
+entries are kept separately and are not merged automatically. A missing or
+corrupt migration journal, an ambiguous subentry deletion, or inconsistent
+registries requires manual review and possibly restoring the backup. Home
+Assistant cannot reconstruct an operation for which no store retained any
+trace before an interruption.
 
 ## Energy dashboard
 

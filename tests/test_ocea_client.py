@@ -53,7 +53,10 @@ async def _server(aiohttp_server, monkeypatch, state):
     async def confirmed(request):
         state["confirmed_path"] = request.raw_path
         location = state.get("location", "http://example.test/#code=code-placeholder")
-        return web.Response(status=302, headers={"Location": location} if location else {})
+        return web.Response(
+            status=state.get("confirmed_status", 302),
+            headers={"Location": location} if location else {},
+        )
 
     async def token(request):
         form = dict(await request.post())
@@ -140,6 +143,20 @@ async def test_validate_credentials_preserves_b2c_flow(aiohttp_server, monkeypat
     assert state["authorize"]["code_challenge"] == base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
     assert state["requests"] == [("GET", "/api/v1/resident", "Bearer token-placeholder")]
     assert len(state["token_forms"]) == 1
+
+
+@pytest.mark.parametrize("stage", ["login_status", "confirmed_status", "token_status"])
+@pytest.mark.parametrize("status", [429, 500])
+async def test_temporary_b2c_failure_is_not_invalid_credentials(
+    aiohttp_server, monkeypatch, stage: str, status: int
+) -> None:
+    """Keep transient authentication-service failures distinct from rejection."""
+    state = {stage: status}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as session:
+        with pytest.raises(OCEAApiError) as error:
+            await _client(session).validate_credentials()
+    assert error.value.status == status
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
@@ -273,6 +290,24 @@ async def test_failed_refresh_falls_back_to_full_authentication(aiohttp_server, 
         await client._auth.refresh_access_token()
         client._auth.authenticate.assert_awaited_once()
         assert client._auth._refresh_token is None
+
+
+@pytest.mark.parametrize("status", [429, 500])
+async def test_temporary_refresh_failure_preserves_refresh_token(
+    aiohttp_server, monkeypatch, status: int
+) -> None:
+    """A temporary service failure must not discard the refresh token."""
+    state = {"refresh_status": status}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession() as session:
+        client = _client(session)
+        client._auth._refresh_token = "refresh-placeholder"
+        client._auth.authenticate = AsyncMock()
+        with pytest.raises(OCEAApiError) as error:
+            await client._auth.refresh_access_token()
+        assert error.value.status == status
+        assert client._auth._refresh_token == "refresh-placeholder"
+        client._auth.authenticate.assert_not_awaited()
 
 
 async def test_refresh_without_refresh_token_authenticates():

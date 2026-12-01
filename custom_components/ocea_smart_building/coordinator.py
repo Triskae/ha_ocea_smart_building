@@ -197,12 +197,14 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         self.client = client
         self.local_id = local_id
         self._meters: dict[str, OCEAMeter] = {}
+        self._meters_discovered = False
         self._unavailable_meters: set[str] = set()
 
     async def _async_setup(self) -> None:
         """Discover supported dwelling meters once, before the first refresh."""
         try:
             self._meters = await self._discover_meters()
+            self._meters_discovered = True
         except Exception as err:
             raise _as_update_error(err) from err
 
@@ -210,6 +212,9 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         """Fetch data from the OCEA API."""
         _LOGGER.debug("OCEA coordinator: starting data fetch")
         try:
+            if not self._meters_discovered:
+                self._meters = await self._discover_meters()
+                self._meters_discovered = True
             raw_data = await self.client.get_consumptions(self.local_id)
             payload = _current_month_payload(dt_util.now())
             meters = await self._fetch_readings(payload)

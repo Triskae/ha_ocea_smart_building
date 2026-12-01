@@ -47,6 +47,7 @@
     },
     "error": {
       "invalid_auth": "Identifiants invalides",
+      "invalid_resident_id": "La réponse OCEA ne contient pas d'identifiant résident valide.",
       "cannot_connect": "Impossible de se connecter au serveur OCEA",
       "no_occupation": "Aucun logement trouvé pour ce compte",
       "no_dwelling_access": "Le logement recherché est introuvable ou inaccessible avec ce compte.",
@@ -55,6 +56,7 @@
     },
     "abort": {
       "account_already_configured": "Ce compte OCEA est déjà configuré",
+      "migration_pending": "Une ancienne configuration OCEA doit d'abord être réauthentifiée et migrée. Si les anciens identifiants ne fonctionnent plus, récupérez l'accès auprès d'OCEA.",
       "already_configured": "Ce logement est déjà configuré",
       "unique_id_mismatch": "Le logement ne correspond pas à celui déjà configuré.",
       "reconfigure_successful": "La reconfiguration a réussi",
@@ -66,6 +68,8 @@
       "abort": {
         "already_configured": "Ce logement est déjà configuré",
         "invalid_auth": "Identifiants invalides",
+        "invalid_resident_id": "La réponse OCEA ne contient pas d'identifiant résident valide.",
+        "account_mismatch": "Le compte OCEA ne correspond pas au résident configuré.",
         "cannot_connect": "Impossible de se connecter au serveur OCEA",
         "no_occupation": "Aucun logement trouvé pour ce compte",
         "no_dwelling_access": "Aucun logement accessible supplémentaire n'a été trouvé",

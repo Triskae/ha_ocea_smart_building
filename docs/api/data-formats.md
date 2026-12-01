@@ -18,6 +18,27 @@ null metadata and numeric or null coefficients. The consumption-item
 `consentement` is boolean or null; resident and dwelling `consentement` are
 separate objects in portal use.
 
+## Identifiers
+
+| API location | Meaning | Evidence and integration use |
+| --- | --- | --- |
+| `resident.id` | Resident account | UUID v4 observed; required and canonicalized for the account ConfigEntry unique ID. Stability across email changes is an operational assumption, not proven by a capture. |
+| `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; optional metadata, not used to replace account identity. |
+| `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | UUID v4 convention reported; `logementId` is the dwelling key used for subentries, API calls and private-cache keys. |
+| PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Not a UUID; distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. The client also accepts integers. |
+| PDS `code` | Measurement-point code | UUID v4 confirmed; retained as metadata, not used in place of PDS `id`. |
+| Device `id` | Equipment | UUID v4 observed; retained as meter metadata, not used as a PDS or Home Assistant device ID. |
+| Device `numeroSerie` | Equipment serial number | String, not an OCEA resource ID; used for display, not entity identity. |
+| `{codeSite}` | Site code | String; format and relationship to other IDs are not established. Not used by the integration. |
+| Resident response `codeClient` | Client code | Type and semantics not established; not used by the integration. |
+
+Observed examples and the reported convention do not establish an exhaustive
+server contract. Optional metadata currently accepts opaque legacy strings;
+only the account identity requires UUID v4 strictly. Home Assistant `entry_id`,
+`subentry_id`, entity IDs and device IDs are separate internal identifiers.
+Private history storage keys are hashes of dwelling IDs, not OCEA resource IDs.
+Fixture UUIDs are synthetic placeholders, not captured identifiers.
+
 The supplied resident and dwelling observations contain consent objects with
 a boolean validity flag and string source and update date. They also show
 address components as strings, notification settings as booleans, and PDS

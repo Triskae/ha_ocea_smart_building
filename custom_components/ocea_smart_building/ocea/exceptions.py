@@ -12,3 +12,7 @@ class OCEAApiError(Exception):
         """Keep the HTTP status separately from the error message."""
         super().__init__(message)
         self.status = status
+
+
+class OCEAResidentIdentityError(OCEAApiError):
+    """The resident response cannot establish a valid account identity."""

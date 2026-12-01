@@ -47,6 +47,7 @@
     },
     "error": {
       "invalid_auth": "Invalid credentials",
+      "invalid_resident_id": "The OCEA response does not contain a valid resident identifier.",
       "cannot_connect": "Cannot connect to OCEA server",
       "no_occupation": "No dwelling found for this account",
       "no_dwelling_access": "The requested dwelling could not be found or accessed with this account.",
@@ -55,6 +56,7 @@
     },
     "abort": {
       "account_already_configured": "This OCEA account is already configured",
+      "migration_pending": "An existing OCEA configuration must first be reauthenticated and migrated. If the old credentials no longer work, recover access through OCEA.",
       "already_configured": "This dwelling is already configured",
       "unique_id_mismatch": "The dwelling does not match the configured dwelling.",
       "reconfigure_successful": "Reconfiguration was successful",
@@ -66,6 +68,8 @@
       "abort": {
         "already_configured": "This dwelling is already configured",
         "invalid_auth": "Invalid credentials",
+        "invalid_resident_id": "The OCEA response does not contain a valid resident identifier.",
+        "account_mismatch": "The OCEA account does not match the configured resident.",
         "cannot_connect": "Cannot connect to OCEA server",
         "no_occupation": "No dwelling found for this account",
         "no_dwelling_access": "No additional accessible dwelling was found",

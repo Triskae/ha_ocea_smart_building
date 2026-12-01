@@ -19,6 +19,9 @@ UA = (
 # Config keys
 CONF_LOCAL_ID = "local_id"
 CONF_KNOWN_LOCAL_IDS = "known_local_ids"
+CONF_IDENTITY_MIGRATION = "identity_migration"
+MIGRATION_PENDING = "pending"
+MIGRATION_AWAITING_RESTART = "awaiting_restart"
 SUBENTRY_TYPE_DWELLING = "dwelling"
 CETC_FLUID = "Cetc"
 MAX_CONCURRENT_API_REQUESTS = 3
