@@ -282,6 +282,28 @@ def test_partial_response_types_preserve_client_variants(reference):
     assert set(schemas["Consent"]["type"]) == {"object", "null"}
 
 
+def test_resource_identifier_formats(reference):
+    """UUID fields are distinguished from opaque PDS and internal HA IDs."""
+    _, _, spec = reference
+    schemas = spec["components"]["schemas"]
+    resident = schemas["Resident"]["properties"]["resident"]["properties"]
+    occupation = schemas["Resident"]["properties"]["occupations"]["items"]["properties"]
+    dwelling = schemas["Dwelling"]["properties"]["local"]["properties"]
+    pds = schemas["Pds"]["properties"]
+    device = schemas["Device"]["properties"]
+
+    assert resident["id"]["format"] == "uuid"
+    assert occupation["residentId"]["format"] == "uuid"
+    assert occupation["logementId"]["format"] == "uuid"
+    assert dwelling["id"]["format"] == "uuid"
+    assert pds["code"]["format"] == "uuid"
+    assert device["id"]["format"] == "uuid"
+    assert "format" not in pds["id"]
+    assert "format" not in device["pdsId"]
+    assert spec["components"]["parameters"]["localId"]["schema"]["format"] == "uuid"
+    assert "format" not in spec["components"]["parameters"]["pdsId"]["schema"]
+
+
 def test_observed_nested_resident_and_dwelling_shapes(reference):
     """Keep the observed structures distinct and their fields optional."""
     _, _, spec = reference

@@ -6,15 +6,18 @@ import asyncio
 import logging
 from types import MappingProxyType
 
-from aiohttp import CookieJar
+from aiohttp import ClientError, CookieJar
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
+    CONF_KNOWN_LOCAL_IDS,
     CONF_LOCAL_ID,
     DOMAIN,
     SUBENTRY_TYPE_DWELLING,
@@ -28,7 +31,7 @@ from .coordinator import (
     OCEADwellingRuntime,
 )
 from .history import OCEAHistoryManager, history_storage_key, history_store
-from .ocea import OCEAApiClient
+from .ocea import OCEAApiClient, OCEAApiError, OCEAAuthError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +48,18 @@ def _find_dwelling_subentry(entry: ConfigEntry, local_id: str) -> ConfigSubentry
             and subentry.data.get(CONF_LOCAL_ID) == local_id
         ),
         None,
+    )
+
+
+async def _dwelling_fallback_title(hass: HomeAssistant) -> str:
+    """Return the translated config-subentry type used for legacy entries."""
+    translations = await async_get_translations(
+        hass, hass.config.language, "config_subentries", {DOMAIN}
+    )
+    key = f"component.{DOMAIN}.config_subentries.{SUBENTRY_TYPE_DWELLING}.entry_type"
+    return translations.get(
+        key,
+        "Logement" if hass.config.language.lower().startswith("fr") else "Dwelling",
     )
 
 
@@ -139,7 +154,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             subentry = ConfigSubentry(
                 data=MappingProxyType({CONF_LOCAL_ID: local_id}),
                 subentry_type=SUBENTRY_TYPE_DWELLING,
-                title=f"Logement {len(parent.subentries) + 1}",
+                title=await _dwelling_fallback_title(hass),
                 unique_id=local_id,
             )
             hass.config_entries.async_add_subentry(parent, subentry)
@@ -155,7 +170,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         subentry = ConfigSubentry(
             data=MappingProxyType({CONF_LOCAL_ID: local_id}),
             subentry_type=SUBENTRY_TYPE_DWELLING,
-            title="Logement 1",
+            title=await _dwelling_fallback_title(hass),
             unique_id=local_id,
         )
         hass.config_entries.async_add_subentry(entry, subentry)
@@ -170,7 +185,30 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: OCEAConfigEntry) -> None:
-    """Reload all dwelling resources after a parent or subentry change."""
+    """Clean removed dwelling caches and reload after entry changes."""
+    known_ids = {
+        str(local_id)
+        for local_id in entry.data.get(CONF_KNOWN_LOCAL_IDS, [])
+        if isinstance(local_id, str)
+    } if isinstance(entry.data.get(CONF_KNOWN_LOCAL_IDS), list) else set()
+    current_ids = {
+        str(subentry.data[CONF_LOCAL_ID])
+        for subentry in entry.subentries.values()
+        if CONF_LOCAL_ID in subentry.data
+        and isinstance(subentry.data[CONF_LOCAL_ID], str)
+    }
+    removed_ids = known_ids - current_ids
+    if removed_ids:
+        for local_id in removed_ids:
+            await history_store(
+                hass, history_storage_key(local_id)
+            ).async_remove()
+    if known_ids != current_ids:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_KNOWN_LOCAL_IDS: sorted(current_ids)},
+        )
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -189,6 +227,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         session=session,
     )
     dwellings: dict[str, OCEADwellingRuntime] = {}
+    current_ids = {
+        str(subentry.data[CONF_LOCAL_ID])
+        for subentry in entry.subentries.values()
+        if CONF_LOCAL_ID in subentry.data
+        and isinstance(subentry.data[CONF_LOCAL_ID], str)
+    }
+    if CONF_KNOWN_LOCAL_IDS not in entry.data:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_KNOWN_LOCAL_IDS: sorted(current_ids)},
+        )
+    if _async_update_listener not in entry.update_listeners:
+        entry.add_update_listener(_async_update_listener)
 
     async def stop_runtime() -> None:
         errors = await asyncio.gather(
@@ -205,11 +256,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
             raise error
 
     try:
-        entry.async_on_unload(entry.add_update_listener(_async_update_listener))
         for subentry_id, subentry in entry.subentries.items():
             local_id = subentry.data[CONF_LOCAL_ID]
             coordinator = OCEADataUpdateCoordinator(hass, client, entry, local_id)
-            await coordinator.async_config_entry_first_refresh()
+            try:
+                await coordinator.async_config_entry_first_refresh()
+            except ConfigEntryAuthFailed:
+                raise
+            except OCEAAuthError as err:
+                raise ConfigEntryAuthFailed(
+                    f"Authentication failed: {err}"
+                ) from err
+            except OCEAApiError as err:
+                if err.status == 401:
+                    raise ConfigEntryAuthFailed(
+                        f"Authentication failed: {err}"
+                    ) from err
+                _LOGGER.warning(
+                    "Unable to initialize OCEA dwelling %s; it will remain unavailable",
+                    local_id,
+                )
+            except (ConfigEntryNotReady, ClientError, TimeoutError) as err:
+                _LOGGER.warning(
+                    "Unable to initialize OCEA dwelling %s; it will remain unavailable: %s",
+                    local_id,
+                    err,
+                )
             history = OCEAHistoryManager(
                 hass,
                 client,

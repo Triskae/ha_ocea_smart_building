@@ -324,7 +324,7 @@ components:
       name: localId
       in: path
       required: true
-      schema: {type: string}
+      schema: {type: string, format: uuid}
     pdsId:
       name: pdsId
       in: path
@@ -426,6 +426,10 @@ components:
           type: [object, 'null']
           description: The portal maps resident details when present.
           properties:
+            id:
+              type: [string, 'null']
+              format: uuid
+              description: Stable resident UUID v4 identifier observed in resident responses.
             nom: {type: [string, 'null']}
             prenom:
               type: [string, 'null']
@@ -441,8 +445,13 @@ components:
           items:
             type: object
             properties:
+              residentId:
+                type: [string, 'null']
+                format: uuid
+                description: Resident UUID v4 associated with the occupation.
               logementId:
                 type: string
+                format: uuid
                 description: The integration expects a nonempty dwelling identifier.
               dateDebut:
                 type: [string, 'null']
@@ -485,6 +494,10 @@ components:
           type: [object, 'null']
           description: The portal maps dwelling details; the integration expects an object.
           properties:
+            id:
+              type: [string, 'null']
+              format: uuid
+              description: Stable dwelling UUID v4 identifier observed in dwelling responses.
             adresse:
               type: [object, 'null']
               description: >-
@@ -561,10 +574,11 @@ components:
       properties:
         id:
           type: [string, integer, 'null']
-          description: The integration accepts strings, integers or null for PDS identifiers.
+          description: OCEA PDS resource identifier. It is alphanumeric such as ID-796, not a UUID.
         code:
           type: [string, 'null']
-          description: The integration accepts a string or null for supported PDS.
+          format: uuid
+          description: UUID v4 PDS code observed in PDS responses; legacy opaque strings remain accepted.
         fluide: {$ref: '#/components/schemas/Fluid'}
         typeReleve: {$ref: '#/components/schemas/ReadingType'}
         emplacement:
@@ -583,7 +597,8 @@ components:
       properties:
         id:
           type: [string, 'null']
-          description: The integration accepts a string or null for a matched device.
+          format: uuid
+          description: UUID v4 device identifier observed in matched device responses.
         pdsId:
           type: [string, integer, 'null']
           description: The integration accepts a string, integer or null.

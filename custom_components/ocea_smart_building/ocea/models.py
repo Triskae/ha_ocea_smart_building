@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Literal, NotRequired, TypedDict, TypeGuard, cast
+from uuid import UUID
 
 from .const import OCEA_TIME_ZONE
 from .exceptions import OCEAApiError
@@ -427,6 +428,8 @@ class OCEAOccupation:
     start: datetime | None
     end: datetime | None
     open_ended: bool
+    resident_id: str | None = None
+    dwelling_id: str | None = None
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAOccupation:
@@ -435,6 +438,12 @@ class OCEAOccupation:
             start=_instant(data.get("dateDebut")),
             end=_instant(data.get("dateFin")),
             open_ended="dateFin" in data and data["dateFin"] is None,
+            resident_id=_optional_uuid_v4(
+                data, "residentId", "resident identifier"
+            ),
+            dwelling_id=_optional_uuid_v4(
+                data, "logementId", "dwelling identifier"
+            ),
         )
 
     def status(self, now: datetime) -> OccupationStatus:
@@ -471,6 +480,7 @@ class OCEAResident:
 
     name: str
     dwellings: tuple[OCEADwelling, ...]
+    resident_id: str | None = None
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAResident:
@@ -482,6 +492,9 @@ class OCEAResident:
         name = resident.get("prenom", "")
         if not isinstance(name, str):
             raise OCEAApiError("Invalid resident name")
+        resident_id = _optional_uuid_v4(
+            resident, "id", "resident identifier"
+        )
         raw_occupations = data.get("occupations", [])
         if not isinstance(raw_occupations, list):
             raise OCEAApiError("Invalid occupations response")
@@ -500,6 +513,7 @@ class OCEAResident:
                 OCEADwelling(local_id, tuple(occupations))
                 for local_id, occupations in dwellings.items()
             ),
+            resident_id=resident_id,
         )
 
 
@@ -536,6 +550,7 @@ class OCEADwellingDetails:
     """Validated details used to distinguish an accessible dwelling."""
 
     address: OCEAAddress | None
+    local_id: str | None = None
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEADwellingDetails:
@@ -543,12 +558,18 @@ class OCEADwellingDetails:
         local = data.get("local")
         if not isinstance(local, dict):
             raise OCEAApiError("Invalid dwelling details")
+        local_id = _optional_uuid_v4(
+            cast(dict[str, object], local), "id", "dwelling identifier"
+        )
         address = local.get("adresse")
         if address is None:
-            return cls(address=None)
+            return cls(address=None, local_id=local_id)
         if not isinstance(address, dict):
             raise OCEAApiError("Invalid dwelling address")
-        return cls(address=OCEAAddress.from_api(cast(dict[str, object], address)))
+        return cls(
+            address=OCEAAddress.from_api(cast(dict[str, object], address)),
+            local_id=local_id,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -578,6 +599,25 @@ def _optional_string(data: Mapping[str, object], key: str) -> str | None:
     return value
 
 
+def _optional_uuid_v4(
+    data: Mapping[str, object], key: str, description: str
+) -> str | None:
+    """Validate UUID v4 values when present while preserving legacy string IDs."""
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise OCEAApiError(f"Invalid {description}")
+    try:
+        parsed = UUID(value)
+    except ValueError:
+        # Synthetic/legacy OCEA fixtures may use opaque non-UUID placeholders.
+        return value
+    if parsed.version != 4:
+        raise OCEAApiError(f"Invalid {description}: UUID v4 required")
+    return value
+
+
 def _optional_number(data: Mapping[str, object], key: str) -> float | None:
     value = data.get(key)
     if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
@@ -602,7 +642,7 @@ class OCEAPds:
         return cls(
             id=str(data.get("id", "")),
             fluid=str(data.get("fluide", "")),
-            code=_optional_string(data, "code"),
+            code=_optional_uuid_v4(data, "code", "PDS code"),
             location=_optional_string(data, "emplacement"),
             reading_type=_optional_string(data, "typeReleve"),
             fce=_optional_number(data, "fce"),
@@ -632,9 +672,12 @@ class OCEAMeter:
     ) -> OCEAMeter:
         """Build a meter model from PDS and device responses."""
         device = device_data or {}
+        device_id = _optional_string(device, "id")
         return cls(
             pds=OCEAPds.from_api(pds_data),
-            device_id=_optional_string(device, "id"),
+            device_id=_optional_uuid_v4(
+                {"id": device_id}, "id", "device identifier"
+            ),
             serial_number=_optional_string(device, "numeroSerie"),
             installation_date=_optional_string(device, "datePose"),
             correction_factor=_optional_number(device, "fc"),

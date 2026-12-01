@@ -64,7 +64,12 @@
   "config_subentries": {
     "dwelling": {
       "abort": {
-        "already_configured": "Ce logement est déjà configuré"
+        "already_configured": "Ce logement est déjà configuré",
+        "invalid_auth": "Identifiants invalides",
+        "cannot_connect": "Impossible de se connecter au serveur OCEA",
+        "no_occupation": "Aucun logement trouvé pour ce compte",
+        "no_dwelling_access": "Aucun logement accessible supplémentaire n'a été trouvé",
+        "unknown": "Erreur inattendue"
       },
       "entry_type": "Logement",
       "error": {

@@ -295,6 +295,66 @@ def test_occupation_missing_end_is_unknown() -> None:
     assert occupation.status(datetime(2026, 1, 1, tzinfo=timezone.utc)) is OccupationStatus.UNKNOWN
 
 
+def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
+    resident_id = "7bb10000-0000-4000-8000-000000000001"
+    dwelling_id = "b6c10000-0000-4000-8000-000000000002"
+    pds_code = "b60585c2-a7f1-4b30-883d-f1cd7883d4ec"
+    device_id = "54d4b598-9126-41f9-8d4e-c5b2223da3c1"
+
+    resident = OCEAResident.from_api({
+        "resident": {"id": resident_id, "prenom": "Synthetic"},
+        "occupations": [{
+            "residentId": resident_id,
+            "logementId": dwelling_id,
+            "dateDebut": "2024-01-01T00:00:00Z",
+        }],
+    })
+    dwelling = OCEADwellingDetails.from_api({
+        "local": {"id": dwelling_id, "adresse": {}},
+    })
+    pds = OCEAPds.from_api({
+        "id": "ID-796",
+        "code": pds_code,
+        "fluide": "EauFroide",
+    })
+    meter = OCEAMeter.from_api(
+        {"id": "ID-796", "code": pds_code, "fluide": "EauFroide"},
+        {"id": device_id, "pdsId": "ID-796"},
+    )
+
+    assert resident.resident_id == resident_id
+    assert resident.dwellings[0].occupations[0].resident_id == resident_id
+    assert resident.dwellings[0].occupations[0].dwelling_id == dwelling_id
+    assert dwelling.local_id == dwelling_id
+    assert pds.id == "ID-796"
+    assert pds.code == pds_code
+    assert meter.device_id == device_id
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: OCEAResident.from_api({
+            "resident": {"id": "11111111-1111-1111-8111-111111111111"},
+        }),
+        lambda: OCEADwellingDetails.from_api({
+            "local": {"id": "11111111-1111-1111-8111-111111111111"},
+        }),
+        lambda: OCEAPds.from_api({
+            "id": "ID-796",
+            "code": "11111111-1111-1111-8111-111111111111",
+        }),
+        lambda: OCEAMeter.from_api(
+            {"id": "ID-796", "fluide": "EauFroide"},
+            {"id": "11111111-1111-1111-8111-111111111111"},
+        ),
+    ],
+)
+def test_uuid_resource_fields_reject_non_v4_uuid(factory) -> None:
+    with pytest.raises(OCEAApiError, match="UUID v4 required"):
+        factory()
+
+
 def test_resident_deduplicates_and_does_not_infer_conflicting_statuses() -> None:
     resident = OCEAResident.from_api({
         "resident": {"prenom": "Synthetic"},

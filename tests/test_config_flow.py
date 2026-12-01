@@ -388,6 +388,53 @@ async def test_user_flow_rejects_unmigrated_duplicate_account(
     assert result["reason"] == "account_already_configured"
 
 
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (OCEAAuthError("invalid credentials"), "invalid_auth"),
+        (OCEAApiError("server unavailable", status=500), "cannot_connect"),
+        (TimeoutError(), "cannot_connect"),
+    ],
+)
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_dwelling_subentry_api_errors_abort(
+    hass: HomeAssistant, failure: Exception, reason: str
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        unique_id=account_unique_id(OLD_EMAIL),
+        data={CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD},
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: OLD_LOCAL_ID},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Dwelling",
+                "unique_id": OLD_LOCAL_ID,
+            }
+        ],
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.ocea_smart_building.config_flow.OCEAApiClient",
+        autospec=True,
+    ) as client_class:
+        client = client_class.return_value
+        client.validate_credentials.side_effect = (
+            failure if isinstance(failure, OCEAAuthError) else None
+        )
+        if isinstance(failure, OCEAApiError):
+            client.validate_credentials.side_effect = failure
+        if isinstance(failure, TimeoutError):
+            client.validate_credentials.side_effect = failure
+        result = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_TYPE_DWELLING),
+            context={"source": SOURCE_USER},
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_same_account_can_add_another_dwelling(hass: HomeAssistant) -> None:
     """The same account can add a second dwelling without entering credentials."""
@@ -867,9 +914,12 @@ async def test_user_selects_accessible_dwelling(
 async def test_existing_dwelling_cannot_be_switched_implicitly(
     hass: HomeAssistant, config_entry: MockConfigEntry, source: str, unavailable: str
 ) -> None:
-    with patch(
-        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
-    ) as client_class:
+    with (
+        patch(
+            "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+        ) as client_class,
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
         client = client_class.return_value
         occupations = [{"logementId": "another"}]
         if unavailable == "forbidden":
@@ -881,16 +931,21 @@ async def test_existing_dwelling_cannot_be_switched_implicitly(
         )
         inputs = {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: "replacement"}
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "no_dwelling_access"}
-        assert next(iter(config_entry.subentries.values())).data[CONF_LOCAL_ID] == OLD_LOCAL_ID
-        assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
-        client.get_resident.return_value = RESIDENT
-        client.check_dwelling_access.side_effect = None
-        with patch.object(hass.config_entries, "async_schedule_reload"):
-            result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == f"{source}_successful"
+        if source == SOURCE_USER:
+            assert result["type"] is FlowResultType.FORM
+            assert result["errors"] == {"base": "no_dwelling_access"}
+            assert next(iter(config_entry.subentries.values())).data[CONF_LOCAL_ID] == OLD_LOCAL_ID
+            assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
+        else:
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == f"{source}_successful"
+        if source == SOURCE_USER:
+            client.get_resident.return_value = RESIDENT
+            client.check_dwelling_access.side_effect = None
+            with patch.object(hass.config_entries, "async_schedule_reload"):
+                result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == f"{source}_successful"
 
 
 @pytest.mark.parametrize(
@@ -995,14 +1050,17 @@ async def test_resident_fetch_failure_does_not_save_and_allows_retry(
             assert result["reason"] == f"{source}_successful"
         assert client.validate_credentials.await_count == 2
         assert client.get_resident.await_count == 2
-        client.check_dwelling_access.assert_awaited_once_with(OLD_LOCAL_ID)
-        assert client.method_calls == [
-            call.validate_credentials(),
-            call.get_resident(),
-            call.validate_credentials(),
-            call.get_resident(),
-            call.check_dwelling_access(OLD_LOCAL_ID),
-        ]
+        if source == SOURCE_USER:
+            client.check_dwelling_access.assert_awaited_once_with(OLD_LOCAL_ID)
+            assert client.method_calls == [
+                call.validate_credentials(),
+                call.get_resident(),
+                call.validate_credentials(),
+                call.get_resident(),
+                call.check_dwelling_access(OLD_LOCAL_ID),
+            ]
+        else:
+            client.check_dwelling_access.assert_not_awaited()
         await hass.async_block_till_done()
         assert all(call.kwargs["session"].closed for call in client_class.call_args_list)
 
@@ -1113,8 +1171,13 @@ async def test_selector_translation_failure_can_be_retried(hass: HomeAssistant) 
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         inputs = {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
-        assert result["errors"] == {"base": "unknown"}
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "dwelling"
+        selector = next(iter(result["data_schema"].schema.values()))
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_LOCAL_ID: selector.config["options"][0]["value"]},
+        )
         assert result["type"] is FlowResultType.CREATE_ENTRY
         await hass.async_block_till_done()
 
@@ -1125,6 +1188,14 @@ def test_dwelling_translations_are_complete(filename: str) -> None:
     translations = json.loads(path.read_text(encoding="utf-8"))
     assert set(translations["config"]["step"]["dwelling"]["data"]) == {CONF_LOCAL_ID}
     assert "no_dwelling_access" in translations["config"]["error"]
+    assert {
+        "already_configured",
+        "invalid_auth",
+        "cannot_connect",
+        "no_occupation",
+        "no_dwelling_access",
+        "unknown",
+    } <= set(translations["config_subentries"]["dwelling"]["abort"])
     assert set(translations["selector"]["dwelling"]["options"]) == {
         "no_address", "current", "future", "ended", "unknown"
     }

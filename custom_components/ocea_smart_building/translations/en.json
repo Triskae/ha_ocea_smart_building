@@ -64,7 +64,12 @@
   "config_subentries": {
     "dwelling": {
       "abort": {
-        "already_configured": "This dwelling is already configured"
+        "already_configured": "This dwelling is already configured",
+        "invalid_auth": "Invalid credentials",
+        "cannot_connect": "Cannot connect to OCEA server",
+        "no_occupation": "No dwelling found for this account",
+        "no_dwelling_access": "No additional accessible dwelling was found",
+        "unknown": "Unexpected error"
       },
       "entry_type": "Dwelling",
       "error": {

@@ -7,7 +7,7 @@ import logging
 from dataclasses import replace
 from decimal import Decimal
 from types import MappingProxyType
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
@@ -30,6 +30,7 @@ from custom_components.ocea_smart_building import (
     async_setup_entry,
 )
 from custom_components.ocea_smart_building.const import (
+    CONF_KNOWN_LOCAL_IDS,
     CONF_LOCAL_ID,
     DOMAIN,
     SUBENTRY_TYPE_DWELLING,
@@ -253,6 +254,82 @@ async def test_migration_does_not_transfer_another_accounts_dwelling(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_removing_unloaded_dwelling_removes_private_cache(
+    hass: HomeAssistant,
+) -> None:
+    entry = _account_entry(local_id="local")
+    entry.add_to_hass(hass)
+    await history_store(hass, history_storage_key("local")).async_save(
+        {"meters": {"existing": {"cursor": "2024-01-01"}}}
+    )
+
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient"),
+        patch(
+            "custom_components.ocea_smart_building.OCEADataUpdateCoordinator",
+            autospec=True,
+        ) as coordinator_class,
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        coordinator_class.return_value.async_config_entry_first_refresh = AsyncMock()
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+        subentry_id = next(iter(entry.subentries))
+        assert hass.config_entries.async_remove_subentry(entry, subentry_id)
+        await hass.async_block_till_done()
+
+    assert await history_store(hass, history_storage_key("local")).async_load() is None
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_one_dwelling_refresh_failure_does_not_block_other(
+    hass: HomeAssistant,
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=3,
+        unique_id=account_unique_id("resident@example.com"),
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "secret"},
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: "local-a"},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Dwelling A",
+                "unique_id": "local-a",
+            },
+            {
+                "data": {CONF_LOCAL_ID: "local-b"},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Dwelling B",
+                "unique_id": "local-b",
+            },
+        ],
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient"),
+        patch(
+            "custom_components.ocea_smart_building.OCEADataUpdateCoordinator",
+            autospec=True,
+        ) as coordinator_class,
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        coordinators = [MagicMock(), MagicMock()]
+        coordinators[0].async_config_entry_first_refresh = AsyncMock(
+            side_effect=OCEAApiError("forbidden", status=403)
+        )
+        coordinators[1].async_config_entry_first_refresh = AsyncMock()
+        coordinator_class.side_effect = coordinators
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert len(entry.runtime_data.dwellings) == 2
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
 async def test_parent_remains_loaded_when_last_dwelling_is_removed(
     hass: HomeAssistant,
 ) -> None:
@@ -351,6 +428,7 @@ async def test_migration_and_reload_preserve_leaks_without_restoring_consumption
             assert dict(entry.data) == {
                 CONF_EMAIL: "resident@example.com",
                 CONF_PASSWORD: "secret",
+                CONF_KNOWN_LOCAL_IDS: ["local"],
                 "hidden": "value",
             }
             assert hass.states.get(leak.entity_id).state == "0.01"

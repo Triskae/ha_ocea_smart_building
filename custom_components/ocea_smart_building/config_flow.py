@@ -60,6 +60,28 @@ def _format_address(address: OCEAAddress | None) -> str | None:
     return ", ".join(part.strip() for part in parts if part and part.strip()) or None
 
 
+def _fallback_address_title(hass: HomeAssistant) -> str:
+    """Return a local fallback title if translations are unavailable."""
+    return "Adresse indisponible" if hass.config.language.lower().startswith("fr") else "Address unavailable"
+
+
+def _fallback_status_title(hass: HomeAssistant, status: str) -> str:
+    """Return a local fallback status label if translations are unavailable."""
+    if hass.config.language.lower().startswith("fr"):
+        return {
+            "current": "Occupation en cours",
+            "future": "Occupation à venir",
+            "ended": "Occupation terminée",
+            "unknown": "Statut inconnu",
+        }.get(status, "Statut inconnu")
+    return {
+        "current": "Current occupation",
+        "future": "Upcoming occupation",
+        "ended": "Ended occupation",
+        "unknown": "Unknown status",
+    }.get(status, "Unknown status")
+
+
 async def _accessible_dwellings(
     client: OCEAApiClient, dwellings: tuple[OCEADwelling, ...]
 ) -> list[OCEADwelling]:
@@ -121,6 +143,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
     _pending_data: dict[str, str]
     _pending_name: str
     _dwelling_options: list[SelectOptionDict]
+    _dwelling_titles: dict[str, str]
 
     @classmethod
     @callback
@@ -152,7 +175,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             reload_even_if_entry_is_unchanged=reload_even_if_unchanged,
         )
 
-    async def _create_account_entry(self, local_id: str) -> FlowResult:
+    async def _create_account_entry(self, local_id: str, title: str) -> FlowResult:
         """Create an account entry and its first validated dwelling subentry."""
         email = self._pending_data[CONF_EMAIL]
         await self.async_set_unique_id(account_unique_id(email))
@@ -166,10 +189,11 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pending_data = {}
         self._pending_name = ""
         self._dwelling_options = []
+        self._dwelling_titles = {}
         return self.async_create_entry(
             title=f"OCEA - {name}" if name else "OCEA Smart Building",
             data=data,
-            subentries=[_subentry_data(local_id, "Logement 1")],
+            subentries=[_subentry_data(local_id, title)],
         )
 
     async def async_step_user(
@@ -177,7 +201,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Validate credentials and discover the account's accessible dwellings."""
         errors: dict[str, str] = {}
-
+        self._dwelling_titles = {}
         if user_input is not None:
             session = async_create_clientsession(
                 self.hass,
@@ -221,23 +245,50 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                         if not options:
                             errors["base"] = "no_dwelling_access"
                         elif len(options) > 1:
-                            translations = await async_get_translations(
-                                self.hass, self.hass.config.language, "selector", {DOMAIN}
-                            )
                             prefix = f"component.{DOMAIN}.selector.dwelling.options"
                             now = datetime.now(timezone.utc)
+                            try:
+                                translations = await async_get_translations(
+                                    self.hass, self.hass.config.language, "selector", {DOMAIN}
+                                )
+                                no_address = translations[f"{prefix}.no_address"]
+                                status_labels = {
+                                    status: translations[f"{prefix}.{status}"]
+                                    for status in (
+                                        "current",
+                                        "future",
+                                        "ended",
+                                        "unknown",
+                                    )
+                                }
+                            except Exception:  # noqa: BLE001
+                                no_address = _fallback_address_title(self.hass)
+                                status_labels = {
+                                    status: _fallback_status_title(self.hass, status)
+                                    for status in (
+                                        "current",
+                                        "future",
+                                        "ended",
+                                        "unknown",
+                                    )
+                                }
                             self._dwelling_options = [
                                 SelectOptionDict(
                                     value=dwelling.local_id,
                                     label=(
                                         f"{index}. "
-                                        f"{address or translations[f'{prefix}.no_address']}"
+                                        f"{address or no_address}"
                                         f" — "
-                                        f"{translations[f'{prefix}.{dwelling.status(now)}']}"
+                                        f"{status_labels[dwelling.status(now).value]}"
                                     ),
                                 )
                                 for index, (dwelling, address) in enumerate(options, 1)
                             ]
+                            self._dwelling_titles = {
+                                dwelling.local_id: address
+                                or no_address
+                                for dwelling, address in options
+                            }
             except OCEAAuthError:
                 errors["base"] = "invalid_auth"
             except OCEAApiError as err:
@@ -257,7 +308,24 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
                 self._pending_name = resident.name
                 if len(options) == 1:
-                    return await self._create_account_entry(options[0][0].local_id)
+                    address = options[0][1]
+                    if address is None:
+                        try:
+                            translations = await async_get_translations(
+                                self.hass,
+                                self.hass.config.language,
+                                "selector",
+                                {DOMAIN},
+                            )
+                            address = translations[
+                                f"component.{DOMAIN}.selector.dwelling.options.no_address"
+                            ]
+                        except Exception:  # noqa: BLE001
+                            address = _fallback_address_title(self.hass)
+                    self._dwelling_titles[options[0][0].local_id] = address
+                    return await self._create_account_entry(
+                        options[0][0].local_id, address
+                    )
                 return await self.async_step_dwelling()
 
         return self.async_show_form(
@@ -286,7 +354,10 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 option["value"] for option in self._dwelling_options
             }:
                 return self.async_abort(reason="already_configured")
-            return await self._create_account_entry(user_input[CONF_LOCAL_ID])
+            return await self._create_account_entry(
+                user_input[CONF_LOCAL_ID],
+                self._dwelling_titles[user_input[CONF_LOCAL_ID]],
+            )
         return self.async_show_form(
             step_id="dwelling",
             data_schema=vol.Schema(
@@ -332,23 +403,6 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 resident = await client.get_resident()
                 if not resident.dwellings:
                     errors["base"] = "no_occupation"
-                else:
-                    configured_ids = {
-                        subentry.data[CONF_LOCAL_ID] for subentry in entry.subentries.values()
-                    }
-                    accessible = {
-                        dwelling.local_id
-                        for dwelling in await _accessible_dwellings(
-                            client,
-                            tuple(
-                                dwelling
-                                for dwelling in resident.dwellings
-                                if dwelling.local_id in configured_ids
-                            ),
-                        )
-                    }
-                    if configured_ids - accessible:
-                        errors["base"] = "no_dwelling_access"
             except OCEAAuthError:
                 errors["base"] = "invalid_auth"
             except OCEAApiError as err:
@@ -425,23 +479,6 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 resident = await client.get_resident()
                 if not resident.dwellings:
                     errors["base"] = "no_occupation"
-                else:
-                    configured_ids = {
-                        subentry.data[CONF_LOCAL_ID] for subentry in entry.subentries.values()
-                    }
-                    accessible = {
-                        dwelling.local_id
-                        for dwelling in await _accessible_dwellings(
-                            client,
-                            tuple(
-                                dwelling
-                                for dwelling in resident.dwellings
-                                if dwelling.local_id in configured_ids
-                            ),
-                        )
-                    }
-                    if configured_ids - accessible:
-                        errors["base"] = "no_dwelling_access"
             except OCEAAuthError:
                 errors["base"] = "invalid_auth"
             except OCEAApiError as err:
@@ -494,6 +531,7 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
     """Add an accessible dwelling to an existing OCEA account."""
 
     _dwelling_options: list[SelectOptionDict]
+    _dwelling_titles: dict[str, str]
 
     async def async_step_user(
         self, user_input: dict[str, str] | None = None
@@ -501,12 +539,13 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
         """Select and validate a dwelling using the parent account."""
         entry = self._get_entry()
         configured_ids = _configured_local_ids(self.hass)
+        self._dwelling_titles = getattr(self, "_dwelling_titles", {})
         if user_input is not None:
             local_id = user_input[CONF_LOCAL_ID]
             if local_id not in {option["value"] for option in self._dwelling_options}:
                 return self.async_abort(reason="already_configured")
             return self.async_create_entry(
-                title=f"Logement {len(entry.subentries) + 1}",
+                title=self._dwelling_titles.get(local_id, local_id),
                 data={CONF_LOCAL_ID: local_id},
                 unique_id=local_id,
             )
@@ -529,6 +568,8 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
         try:
             await client.validate_credentials()
             resident = await client.get_resident()
+            if not resident.dwellings:
+                return self.async_abort(reason="no_occupation")
             accessible = await _accessible_dwellings(client, resident.dwellings)
             available = [
                 dwelling
@@ -551,25 +592,55 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
             elif not available:
                 errors["base"] = "no_dwelling_access"
             elif len(options) > 1:
-                translations = await async_get_translations(
-                    self.hass, self.hass.config.language, "selector", {DOMAIN}
-                )
                 prefix = f"component.{DOMAIN}.selector.dwelling.options"
                 now = datetime.now(timezone.utc)
+                try:
+                    translations = await async_get_translations(
+                        self.hass, self.hass.config.language, "selector", {DOMAIN}
+                    )
+                    no_address = translations[f"{prefix}.no_address"]
+                    status_labels = {
+                        status: translations[f"{prefix}.{status}"]
+                        for status in ("current", "future", "ended", "unknown")
+                    }
+                except Exception:  # noqa: BLE001
+                    no_address = _fallback_address_title(self.hass)
+                    status_labels = {
+                        status: _fallback_status_title(self.hass, status)
+                        for status in ("current", "future", "ended", "unknown")
+                    }
                 self._dwelling_options = [
                     SelectOptionDict(
                         value=dwelling.local_id,
                         label=(
-                            f"{index}. {address or translations[f'{prefix}.no_address']}"
-                            f" — {translations[f'{prefix}.{dwelling.status(now)}']}"
+                            f"{index}. {address or no_address}"
+                            f" — {status_labels[dwelling.status(now).value]}"
                         ),
                     )
                     for index, (dwelling, address) in enumerate(options, 1)
                 ]
+                self._dwelling_titles = {
+                    dwelling.local_id: address or no_address
+                    for dwelling, address in options
+                }
             if not errors and len(options) == 1:
                 dwelling = options[0][0]
+                address = options[0][1]
+                if address is None:
+                    try:
+                        translations = await async_get_translations(
+                            self.hass,
+                            self.hass.config.language,
+                            "selector",
+                            {DOMAIN},
+                        )
+                        address = translations[
+                            f"component.{DOMAIN}.selector.dwelling.options.no_address"
+                        ]
+                    except Exception:  # noqa: BLE001
+                        address = _fallback_address_title(self.hass)
                 return self.async_create_entry(
-                    title=f"Logement {len(entry.subentries) + 1}",
+                    title=address,
                     data={CONF_LOCAL_ID: dwelling.local_id},
                     unique_id=dwelling.local_id,
                 )
@@ -585,14 +656,6 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
         finally:
             session.detach()
 
-        return self.async_show_form(
-            step_id="user",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_LOCAL_ID): SelectSelector(
-                        SelectSelectorConfig(options=self._dwelling_options)
-                    )
-                }
-            ),
-            errors=errors,
-        )
+        if errors:
+            return self.async_abort(reason=errors["base"])
+        return self.async_abort(reason="no_dwelling_access")
