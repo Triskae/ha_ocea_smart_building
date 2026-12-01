@@ -51,16 +51,22 @@
       "cannot_connect": "Impossible de se connecter au serveur OCEA",
       "no_occupation": "Aucun logement trouvé pour ce compte",
       "no_dwelling_access": "Le logement recherché est introuvable ou inaccessible avec ce compte.",
-      "account_mismatch": "Utilisez l'adresse email du compte OCEA déjà configuré. Pour utiliser un autre compte, ajoutez-le séparément.",
+      "account_mismatch": "Le compte OCEA ne correspond pas au résident configuré.",
       "unknown": "Erreur inattendue"
     },
     "abort": {
       "account_already_configured": "Ce compte OCEA est déjà configuré",
-      "migration_pending": "Une ancienne configuration OCEA doit d'abord être réauthentifiée et migrée. Si les anciens identifiants ne fonctionnent plus, récupérez l'accès auprès d'OCEA.",
+      "legacy_entry": "Supprimez l'ancienne configuration OCEA incompatible, puis ajoutez à nouveau le compte.",
       "already_configured": "Ce logement est déjà configuré",
       "unique_id_mismatch": "Le logement ne correspond pas à celui déjà configuré.",
       "reconfigure_successful": "La reconfiguration a réussi",
       "reauth_successful": "La ré-authentification a réussi"
+    }
+  },
+  "issues": {
+    "legacy_entry": {
+      "title": "Ancienne configuration OCEA incompatible",
+      "description": "Cette configuration ne peut pas être utilisée avec le nouveau modèle multi-logements. Effectuez une sauvegarde Home Assistant, puis supprimez l'ancienne intégration OCEA dans Paramètres > Appareils et services et ajoutez de nouveau votre compte. Les personnalisations et références aux anciennes entités peuvent devoir être recréées."
     }
   },
   "config_subentries": {
@@ -70,6 +76,7 @@
         "invalid_auth": "Identifiants invalides",
         "invalid_resident_id": "La réponse OCEA ne contient pas d'identifiant résident valide.",
         "account_mismatch": "Le compte OCEA ne correspond pas au résident configuré.",
+        "legacy_entry": "Supprimez l'ancienne configuration OCEA incompatible, puis ajoutez à nouveau le compte.",
         "cannot_connect": "Impossible de se connecter au serveur OCEA",
         "no_occupation": "Aucun logement trouvé pour ce compte",
         "no_dwelling_access": "Aucun logement accessible supplémentaire n'a été trouvé",

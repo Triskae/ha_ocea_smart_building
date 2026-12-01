@@ -143,13 +143,13 @@ additional dwellings can be added through the subentry flow without re-entering
 credentials. The account entry uses the validated nonempty resident identifier as its unique
 ID. Reauthentication and reconfiguration compare this identity, preserve the
 configured dwellings, and update the title from validated resident data.
-During initial migration only the original email can be used until identity is
-established. Reconfiguration keeps the stored password hidden and applies
+Reconfiguration keeps the stored password hidden and applies
 changes through `data_updates` so unrelated entry data is retained.
 
 When an account entry is set up, the integration creates one Home
 Assistant-managed HTTP session and API client shared by its dwellings, and
-validates account authentication even if there are no dwellings. Each
+validates account authentication and compares the returned resident identifier
+with the entry's unique ID even if there are no dwellings. Each
 dwelling subentry receives its own coordinator and history manager. The first
 coordinator refresh discovers that dwelling's supported water and CETC meters
 and associated device metadata. Meter discovery is cached for the loaded
@@ -160,15 +160,20 @@ meter's current-month readings on the five-hour interval. Entity platforms
 expose leak estimates and alerts to Home Assistant, while each history manager
 imports dated water and CETC PDS readings and separate dwelling water and CETC
 readings as external statistics.
+A v1 upgrade does not recreate the former consumption sensors or migrate their
+Recorder history into the external statistics; existing Recorder data is not
+explicitly deleted. Dashboards and automations using those sensors need updating.
 A parent with no dwellings remains loaded and listens for additions.
 
-Published v1 entries migrate in place; no entries are merged or deleted. A
-private journal records the intended subentry and registry associations before
-changes. Since Home Assistant saves its entry, entity and device registries
-independently, migration is confirmed only after a restart reloads a coherent
-state. Ambiguous missing subentries, missing or corrupt journals and collisions
-block migration without reconstructing or deleting data. The user's backup is
-the recovery path when the persisted state cannot establish what occurred.
+Schema-version 1 and 2 entries and unfinished development transitions are
+rejected with a repair issue, not migrated. New account creation is blocked
+until incompatible entries are removed, so an unknown old identity cannot
+produce an ambiguous duplicate. The user must remove and re-add the account;
+Home Assistant removes the old registries and the integration removes private
+caches, but the integration does not explicitly remove Recorder data or
+statistics. No old entries are merged or registry entries transferred. A
+development transition marker is recognized only to reject such entries; no
+historical journal is read, written or removed.
 Dwelling fluid discovery does not depend on PDS discovery and uses the same
 supported-fluid metadata. The front-end identifies the thermal fluid as `Cetc` and
 maps it to kWh; the client classifies generic, water, RFC and unclassified

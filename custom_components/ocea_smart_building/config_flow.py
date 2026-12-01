@@ -29,10 +29,9 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
-    CONF_IDENTITY_MIGRATION,
     CONF_LOCAL_ID,
     DOMAIN,
-    MIGRATION_PENDING,
+    LEGACY_TRANSITION_KEY,
     PASSWORD_NOT_CHANGED,
     SUBENTRY_TYPE_DWELLING,
     UA,
@@ -154,10 +153,10 @@ def _configured_local_ids(hass: HomeAssistant) -> set[str]:
     return local_ids
 
 
-def _legacy_identity_unresolved(hass: HomeAssistant) -> bool:
-    """Prevent new accounts until published legacy identities are resolved."""
+def _has_incompatible_entries(hass: HomeAssistant) -> bool:
+    """Prevent duplicate accounts until incompatible entries are removed."""
     return any(
-        entry.version == 1 or CONF_IDENTITY_MIGRATION in entry.data
+        entry.version < 3 or LEGACY_TRANSITION_KEY in entry.data
         for entry in hass.config_entries.async_entries(DOMAIN)
     )
 
@@ -220,11 +219,11 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _create_account_entry(self, local_id: str, title: str) -> FlowResult:
         """Create an account entry and its first validated dwelling subentry."""
-        if _legacy_identity_unresolved(self.hass):
-            return self.async_abort(reason="migration_pending")
+        if _has_incompatible_entries(self.hass):
+            return self.async_abort(reason="legacy_entry")
         await self.async_set_unique_id(self._pending_resident_id)
-        if _legacy_identity_unresolved(self.hass):
-            return self.async_abort(reason="migration_pending")
+        if _has_incompatible_entries(self.hass):
+            return self.async_abort(reason="legacy_entry")
         self._abort_if_unique_id_configured(error="account_already_configured")
         if local_id in _configured_local_ids(self.hass):
             return self.async_abort(reason="already_configured")
@@ -243,8 +242,8 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, str] | None = None
     ) -> FlowResult:
         """Validate credentials and discover the account's accessible dwellings."""
-        if _legacy_identity_unresolved(self.hass):
-            return self.async_abort(reason="migration_pending")
+        if _has_incompatible_entries(self.hass):
+            return self.async_abort(reason="legacy_entry")
         errors: dict[str, str] = {}
         self._dwelling_choices = []
         if user_input is not None:
@@ -362,15 +361,9 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Validate credentials and restore access to all configured dwellings."""
         entry = self._get_reauth_entry()
+        if entry.version < 3 or LEGACY_TRANSITION_KEY in entry.data:
+            return self.async_abort(reason="legacy_entry")
         errors: dict[str, str] = {}
-
-        if (
-            user_input is not None
-            and entry.data.get(CONF_IDENTITY_MIGRATION) == MIGRATION_PENDING
-            and user_input[CONF_EMAIL].strip().casefold()
-            != entry.data[CONF_EMAIL].strip().casefold()
-        ):
-            errors["base"] = "account_mismatch"
 
         if user_input is not None and not errors:
             session = async_create_clientsession(
@@ -389,10 +382,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 await client.validate_credentials()
                 resident = await client.get_resident()
                 resident_id = resident.require_resident_id()
-                if (
-                    entry.data.get(CONF_IDENTITY_MIGRATION) != MIGRATION_PENDING
-                    and resident_id != entry.unique_id
-                ):
+                if resident_id != entry.unique_id:
                     errors["base"] = "account_mismatch"
             except OCEAResidentIdentityError:
                 errors["base"] = "invalid_resident_id"
@@ -443,6 +433,8 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Handle account credential reconfiguration."""
         entry = self._get_reconfigure_entry()
+        if entry.version < 3 or LEGACY_TRANSITION_KEY in entry.data:
+            return self.async_abort(reason="legacy_entry")
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -450,12 +442,6 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             password = user_input[CONF_PASSWORD]
             if password == PASSWORD_NOT_CHANGED:
                 password = entry.data[CONF_PASSWORD]
-
-            if (
-                entry.data.get(CONF_IDENTITY_MIGRATION) == MIGRATION_PENDING
-                and email.strip().casefold() != entry.data[CONF_EMAIL].strip().casefold()
-            ):
-                errors["base"] = "account_mismatch"
 
         if user_input is not None and not errors:
             session = async_create_clientsession(
@@ -474,10 +460,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 await client.validate_credentials()
                 resident = await client.get_resident()
                 resident_id = resident.require_resident_id()
-                if (
-                    entry.data.get(CONF_IDENTITY_MIGRATION) != MIGRATION_PENDING
-                    and resident_id != entry.unique_id
-                ):
+                if resident_id != entry.unique_id:
                     errors["base"] = "account_mismatch"
             except OCEAResidentIdentityError:
                 errors["base"] = "invalid_resident_id"
@@ -535,6 +518,8 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
     _dwelling_choices: list[_DwellingChoice]
 
     def _create_dwelling(self, choice: _DwellingChoice) -> SubentryFlowResult:
+        if self._get_entry().version < 3 or LEGACY_TRANSITION_KEY in self._get_entry().data:
+            return self.async_abort(reason="legacy_entry")
         local_id = choice.dwelling.local_id
         if local_id in _configured_local_ids(self.hass):
             return self.async_abort(reason="already_configured")
@@ -549,6 +534,8 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Select and validate a dwelling using the parent account."""
         entry = self._get_entry()
+        if entry.version < 3 or LEGACY_TRANSITION_KEY in entry.data:
+            return self.async_abort(reason="legacy_entry")
         if user_input is not None:
             local_id = user_input[CONF_LOCAL_ID]
             choice = next(

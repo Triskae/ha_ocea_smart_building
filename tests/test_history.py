@@ -30,7 +30,6 @@ from custom_components.ocea_smart_building.const import (
     DOMAIN,
     PDS_FLUID_METADATA,
     SUBENTRY_TYPE_DWELLING,
-    account_unique_id,
 )
 from custom_components.ocea_smart_building.coordinator import (
     OCEADailyConsumption,
@@ -1985,6 +1984,7 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
     """Reinstalling one dwelling retains its statistics and leaves another intact."""
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [
             {"logementId": local_id, "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None}
             for local_id in ("local-a", "local-b")
@@ -2020,7 +2020,7 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=3,
-        unique_id=account_unique_id("resident@example.com"),
+        unique_id="resident-id",
         data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "secret"},
         subentries_data=[
             {

@@ -6,7 +6,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import ANY, MagicMock, call, patch
+from unittest.mock import ANY, call, patch
 
 import pytest
 import voluptuous as vol
@@ -15,24 +15,19 @@ from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, SOUR
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.selector import SelectSelector, TextSelector
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.ocea_smart_building import (
-    _async_resolve_legacy_identity,
-    async_migrate_entry,
-)
 from custom_components.ocea_smart_building.const import (
     CONF_LOCAL_ID,
     DOMAIN,
+    LEGACY_TRANSITION_KEY,
     PASSWORD_NOT_CHANGED,
     SUBENTRY_TYPE_DWELLING,
     UA,
 )
 from custom_components.ocea_smart_building.ocea import (
     OCEAAddress,
-    OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
     OCEADwellingDetails,
@@ -52,30 +47,6 @@ RESIDENT_DATA = {
     "occupations": [{"logementId": OLD_LOCAL_ID}],
 }
 RESIDENT = OCEAResident.from_api(RESIDENT_DATA)
-
-
-@pytest.mark.usefixtures("enable_custom_integrations")
-async def test_open_creation_flow_cannot_replace_migrating_entry(hass: HomeAssistant) -> None:
-    """Wait for an already-open creation flow before resolving a legacy identity."""
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.FORM
-    legacy = MockConfigEntry(
-        domain=DOMAIN,
-        version=1,
-        unique_id=OLD_EMAIL,
-        data={CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD, CONF_LOCAL_ID: OLD_LOCAL_ID},
-    )
-    legacy.add_to_hass(hass)
-    await async_migrate_entry(hass, legacy)
-    with pytest.raises(ConfigEntryNotReady):
-        await _async_resolve_legacy_identity(hass, legacy, MagicMock(spec=OCEAApiClient))
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "migration_pending"
-    assert hass.config_entries.async_get_entry(legacy.entry_id) is legacy
-    assert legacy.unique_id == OLD_EMAIL
 
 
 @pytest.fixture
@@ -327,54 +298,6 @@ async def _async_init_reauth(
     )
 
 
-@pytest.mark.parametrize("source", [SOURCE_REAUTH, SOURCE_RECONFIGURE])
-@pytest.mark.usefixtures("enable_custom_integrations")
-async def test_legacy_reauthentication_requires_original_email(
-    hass: HomeAssistant, source: str
-) -> None:
-    """Do not associate a new email with an unresolved historical entry."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        version=1,
-        unique_id=OLD_EMAIL,
-        data={
-            CONF_EMAIL: OLD_EMAIL,
-            CONF_PASSWORD: OLD_PASSWORD,
-            CONF_LOCAL_ID: OLD_LOCAL_ID,
-            "hidden": "preserved",
-        },
-    )
-    entry.add_to_hass(hass)
-    await async_migrate_entry(hass, entry)
-    with (
-        patch(
-            "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
-        ) as client_class,
-        patch.object(hass.config_entries, "async_schedule_reload"),
-    ):
-        client_class.return_value.get_resident.return_value = RESIDENT
-        if source == SOURCE_REAUTH:
-            result = await _async_init_reauth(hass, entry)
-        else:
-            result = await _async_init_reconfigure(hass, entry)
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_EMAIL: "new@example.com", CONF_PASSWORD: "synthetic"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "account_mismatch"}
-        client_class.assert_not_called()
-        assert entry.data[CONF_EMAIL] == OLD_EMAIL
-        assert entry.data[CONF_PASSWORD] == OLD_PASSWORD
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: "synthetic"}
-        )
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == f"{source}_successful"
-        assert entry.data[CONF_PASSWORD] == "synthetic"
-        assert entry.data["hidden"] == "preserved"
-        assert entry.unique_id == OLD_EMAIL
-
-
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_successful_reauthentication_preserves_entry_data(
     hass: HomeAssistant, config_entry: MockConfigEntry
@@ -567,22 +490,36 @@ async def test_user_flow_rejects_duplicate_dwelling(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_user_flow_rejects_unmigrated_duplicate_account(
+async def test_user_replaces_incompatible_entry(
     hass: HomeAssistant,
 ) -> None:
-    """Legacy entries are matched by account identity rather than local ID."""
+    """An incompatible entry must be removed before a new account is created."""
     entry = MockConfigEntry(
         domain=DOMAIN, version=1, unique_id=OLD_EMAIL,
         data={CONF_EMAIL: OLD_EMAIL, CONF_LOCAL_ID: OLD_LOCAL_ID},
     )
     entry.add_to_hass(hass)
-    with patch(
-        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
-    ) as client_class:
+    with (
+        patch(
+            "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+        ) as client_class,
+        patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
+    ):
         client_class.return_value.get_resident.return_value = RESIDENT
+        client_class.return_value.get_dwelling_details.return_value = OCEADwellingDetails(address=None)
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "migration_pending"
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "legacy_entry"
+        client_class.assert_not_called()
+        assert await hass.config_entries.async_remove(entry.entry_id)
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["result"].unique_id == RESIDENT_ID
+        assert next(iter(result["result"].subentries.values())).unique_id == OLD_LOCAL_ID
+        await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize(
@@ -721,6 +658,47 @@ async def test_same_account_can_add_another_dwelling(hass: HomeAssistant) -> Non
     } == {"first", OLD_LOCAL_ID}
     assert all(CONF_PASSWORD not in subentry.data for subentry in existing.subentries.values())
     assert client_class.call_args.kwargs["email"] == OLD_EMAIL
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_subentry_addition_blocked_for_incompatible_entry(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Block both new and already-open flows for an incompatible entry."""
+    with patch(
+        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+    ) as client_class:
+        client = client_class.return_value
+        client.get_resident.return_value = OCEAResident.from_api({
+            "resident": {"id": RESIDENT_ID},
+            "occupations": [
+                {"logementId": OLD_LOCAL_ID},
+                {"logementId": "first"},
+                {"logementId": "second"},
+            ],
+        })
+        client.get_dwelling_details.return_value = OCEADwellingDetails(address=None)
+        result = await hass.config_entries.subentries.async_init(
+            (config_entry.entry_id, SUBENTRY_TYPE_DWELLING),
+            context={"source": SOURCE_USER},
+        )
+        assert result["type"] is FlowResultType.FORM
+        hass.config_entries.async_update_entry(
+            config_entry,
+            data={**config_entry.data, LEGACY_TRANSITION_KEY: "awaiting_restart"},
+        )
+        for outcome in (
+            await hass.config_entries.subentries.async_configure(
+                result["flow_id"], {CONF_LOCAL_ID: "first"}
+            ),
+            await hass.config_entries.subentries.async_init(
+                (config_entry.entry_id, SUBENTRY_TYPE_DWELLING),
+                context={"source": SOURCE_USER},
+            ),
+        ):
+            assert outcome["type"] is FlowResultType.ABORT
+            assert outcome["reason"] == "legacy_entry"
+    assert len(config_entry.subentries) == 1
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -1125,7 +1103,8 @@ def test_reconfigure_translations(language: str, title: str, success: str) -> No
 def test_flow_translations_cover_fields_and_abort_reasons(filename: str) -> None:
     """Every credential field and user-visible abort has a translation."""
     path = Path(__file__).parents[1] / "custom_components" / DOMAIN / filename
-    config = json.loads(path.read_text(encoding="utf-8"))["config"]
+    translations = json.loads(path.read_text(encoding="utf-8"))
+    config = translations["config"]
     expected_duplicate = (
         "This dwelling is already configured"
         if filename == "translations/en.json"
@@ -1133,6 +1112,10 @@ def test_flow_translations_cover_fields_and_abort_reasons(filename: str) -> None
     )
     assert config["abort"]["already_configured"] == expected_duplicate
     assert "account_already_configured" in config["abort"]
+    assert config["abort"]["legacy_entry"]
+    assert translations["issues"]["legacy_entry"]["title"]
+    assert translations["issues"]["legacy_entry"]["description"]
+    assert translations["config_subentries"]["dwelling"]["abort"]["legacy_entry"]
     assert "account_mismatch" in config["error"]
     for step in ("user", "reauth_confirm", "reconfigure"):
         assert set(config["step"][step]["data"]) == {CONF_EMAIL, CONF_PASSWORD}

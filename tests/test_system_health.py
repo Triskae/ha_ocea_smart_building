@@ -17,7 +17,6 @@ from custom_components.ocea_smart_building.const import (
     CONF_LOCAL_ID,
     DOMAIN,
     SUBENTRY_TYPE_DWELLING,
-    account_unique_id,
 )
 from custom_components.ocea_smart_building.coordinator import (
     OCEAAccountRuntime,
@@ -29,6 +28,7 @@ from custom_components.ocea_smart_building.ocea import OCEAMeter, OCEAPds
 from custom_components.ocea_smart_building.ocea.models import (
     OCEAConsumptionSeries,
     OCEAPdsData,
+    OCEAResident,
 )
 from custom_components.ocea_smart_building.system_health import (
     async_register,
@@ -278,7 +278,7 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=3,
-        unique_id=account_unique_id("resident@example.com"),
+        unique_id="resident-id",
         data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "secret"},
         subentries_data=[
             {
@@ -299,6 +299,7 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
             return_value="ok",
         ),
     ):
+        client.return_value.get_resident.return_value = OCEAResident(name="", dwellings=(), resident_id="resident-id")
         client.return_value.get_pds.return_value = [
             OCEAPdsData.from_api({"id": "pds-1", "fluide": "EauFroide"})
         ]

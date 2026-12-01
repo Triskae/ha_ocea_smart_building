@@ -201,24 +201,26 @@ dashboards and other references before removal. Removing the account entry
 removes all of its dwelling subentries and their caches, but also leaves
 Recorder statistics intact.
 
-Before upgrading an existing single-dwelling installation, make a Home
-Assistant backup. Published v1 entries migrate in place to the
-account-plus-subentry structure, retaining their entry, entity and device IDs
-and Recorder history. Migration authenticates the original OCEA account and
-requires a nonempty resident identifier. It verifies the separately saved registries
-after a Home Assistant restart; a further restart can be needed if a registry
-must be reconciled. Adding new OCEA accounts remains blocked until pending
-migrations are verified.
+### Replacing an incompatible installation
 
-If the original credentials no longer work, reauthenticate with the original
-email. If that email can no longer be used, recover access through OCEA; a new
-email alone cannot establish continuity with the old entry. Do not remove the
-old configuration to work around a blocked migration. Conflicting resident
-entries are kept separately and are not merged automatically. A missing or
-corrupt migration journal, an ambiguous subentry deletion, or inconsistent
-registries requires manual review and possibly restoring the backup. Home
-Assistant cannot reconstruct an operation for which no store retained any
-trace before an interruption.
+Older single-dwelling configurations (schema versions 1 and 2) and unfinished
+development transitions are not migrated. Home Assistant reports that they
+need to be replaced. Until they are removed, adding another OCEA account is
+blocked to avoid creating an ambiguous duplicate.
+
+1. Make a Home Assistant backup and note custom entity names, automations,
+   dashboards and Energy dashboard sources that use OCEA.
+2. In Settings → Devices & Services, remove the incompatible OCEA entry.
+3. Add OCEA Smart Building again and select a dwelling; add other dwellings
+   through the account entry.
+4. Review and update entity references, customizations and dashboard sources.
+
+Removing the old entry removes its registered devices and entities and may
+remove private history caches; their customizations and entity IDs are not
+guaranteed to survive. No Recorder data or statistics are explicitly deleted
+by the integration, but old sensor statistics are not merged into the new
+external statistics. Former consumption sensors are not recreated. Account
+entries are never automatically merged.
 
 ## Energy dashboard
 

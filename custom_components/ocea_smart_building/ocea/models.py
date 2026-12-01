@@ -682,12 +682,9 @@ class OCEAMeter:
     ) -> OCEAMeter:
         """Build a meter model from PDS and device responses."""
         device = device_data or {}
-        device_id = _optional_string(device, "id")
         return cls(
             pds=OCEAPds.from_api(pds_data),
-            device_id=_optional_identifier(
-                {"id": device_id}, "id", "device identifier"
-            ),
+            device_id=_optional_identifier(device, "id", "device identifier"),
             serial_number=_optional_string(device, "numeroSerie"),
             installation_date=_optional_string(device, "datePose"),
             correction_factor=_optional_number(device, "fc"),

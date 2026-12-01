@@ -1,7 +1,6 @@
 """Constants for the OCEA Smart Building integration."""
 
 from dataclasses import dataclass
-from hashlib import sha256
 
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
@@ -19,17 +18,11 @@ UA = (
 # Config keys
 CONF_LOCAL_ID = "local_id"
 CONF_KNOWN_LOCAL_IDS = "known_local_ids"
-CONF_IDENTITY_MIGRATION = "identity_migration"
-MIGRATION_PENDING = "pending"
-MIGRATION_AWAITING_RESTART = "awaiting_restart"
+LEGACY_TRANSITION_KEY = "identity_migration"
 SUBENTRY_TYPE_DWELLING = "dwelling"
 CETC_FLUID = "Cetc"
 MAX_CONCURRENT_API_REQUESTS = 3
 
-
-def account_unique_id(email: str) -> str:
-    """Build a stable pseudonymous key from the account's initial email."""
-    return sha256(email.strip().casefold().encode()).hexdigest()
 
 # Sentinel used to avoid exposing the stored password in config flow forms
 PASSWORD_NOT_CHANGED = "__**password_not_changed**__"

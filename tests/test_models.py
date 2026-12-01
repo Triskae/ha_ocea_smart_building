@@ -237,7 +237,10 @@ def test_meter_reading_keeps_consumption_metadata() -> None:
 )
 def test_invalid_device_fields_are_explicit_errors(field: str, value: object) -> None:
     """Reject invalid response types without including field values in errors."""
-    with pytest.raises(OCEAApiError, match="Invalid meter field"):
+    with pytest.raises(
+        OCEAApiError,
+        match="Invalid device identifier" if field == "id" else "Invalid meter field",
+    ):
         OCEAMeter.from_api({"id": "pds-1"}, {field: value})
 
 
