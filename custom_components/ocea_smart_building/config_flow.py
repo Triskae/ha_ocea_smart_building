@@ -72,28 +72,6 @@ def _format_address(address: OCEAAddress | None) -> str | None:
     return ", ".join(part.strip() for part in parts if part and part.strip()) or None
 
 
-def _fallback_address_title(hass: HomeAssistant) -> str:
-    """Return a local fallback title if translations are unavailable."""
-    return "Adresse indisponible" if hass.config.language.lower().startswith("fr") else "Address unavailable"
-
-
-def _fallback_status_title(hass: HomeAssistant, status: str) -> str:
-    """Return a local fallback status label if translations are unavailable."""
-    if hass.config.language.lower().startswith("fr"):
-        return {
-            "current": "Occupation en cours",
-            "future": "Occupation à venir",
-            "ended": "Occupation terminée",
-            "unknown": "Statut inconnu",
-        }.get(status, "Statut inconnu")
-    return {
-        "current": "Current occupation",
-        "future": "Upcoming occupation",
-        "ended": "Ended occupation",
-        "unknown": "Unknown status",
-    }.get(status, "Unknown status")
-
-
 async def _accessible_dwellings(
     client: OCEAApiClient, dwellings: tuple[OCEADwelling, ...]
 ) -> list[OCEADwelling]:
@@ -126,23 +104,27 @@ async def _dwelling_choices(
     if not details_by_dwelling:
         return []
     prefix = f"component.{DOMAIN}.selector.dwelling.options"
-    try:
-        translations = await async_get_translations(
-            hass, hass.config.language, "selector", {DOMAIN}
+    translations = await async_get_translations(
+        hass, hass.config.language, "selector", {DOMAIN}
+    )
+    no_address = translations.get(f"{prefix}.no_address")
+    if not no_address:
+        entry_translations = await async_get_translations(
+            hass, hass.config.language, "config_subentries", {DOMAIN}
         )
-    except Exception:
-        _LOGGER.exception("Unable to load OCEA dwelling selector translations")
-        translations = {}
-    no_address = translations.get(f"{prefix}.no_address", _fallback_address_title(hass))
+        no_address = entry_translations.get(
+            f"component.{DOMAIN}.config_subentries.{SUBENTRY_TYPE_DWELLING}.entry_type"
+        ) or "Dwelling"
     now = datetime.now(timezone.utc)
     choices = []
     for index, (dwelling, address) in enumerate(details_by_dwelling, 1):
         status = dwelling.status(now).value
-        status_label = translations.get(
-            f"{prefix}.{status}", _fallback_status_title(hass, status)
-        )
+        status_label = translations.get(f"{prefix}.{status}")
         title = address or no_address
-        choices.append(_DwellingChoice(dwelling, title, f"{index}. {title} — {status_label}"))
+        label = f"{index}. {title}"
+        if status_label:
+            label = f"{label} — {status_label}"
+        choices.append(_DwellingChoice(dwelling, title, label))
     return choices
 
 

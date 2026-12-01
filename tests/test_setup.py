@@ -40,13 +40,17 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 from yarl import URL
 
 from custom_components.ocea_smart_building import (
     PLATFORMS,
     _async_reconcile_history_caches,
     _async_resolve_legacy_identity,
+    _async_update_listener,
     async_migrate_entry,
     async_remove_entry,
     async_setup_entry,
@@ -336,14 +340,14 @@ async def test_legacy_identity_errors_preserve_entry_and_allow_retry(
     [
         ({}, "missing"),
         ({"id": None}, "null"),
-        ({"id": "not-an-uuid"}, "Malformed"),
-        ({"id": "11111111-1111-1111-8111-111111111111"}, "UUID v4"),
+        ({"id": ""}, "Invalid"),
+        ({"id": 123}, "Invalid"),
     ],
 )
 async def test_legacy_identity_invalid_response_is_explicit(
     hass: HomeAssistant, resident_data: dict[str, object], message: str
 ) -> None:
-    """Distinguish absent, null, malformed and non-v4 identifiers."""
+    """Distinguish absent, null, empty and non-string identifiers."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=1,
@@ -667,8 +671,11 @@ async def test_removing_unloaded_dwelling_removes_private_cache(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         coordinator_class.return_value.async_config_entry_first_refresh = AsyncMock()
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        assert await hass.config_entries.async_unload(entry.entry_id)
+        for _ in range(3):
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            assert entry.update_listeners.count(_async_update_listener) == 1
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert entry.update_listeners.count(_async_update_listener) == 1
 
         subentry_id = next(iter(entry.subentries))
         assert hass.config_entries.async_remove_subentry(entry, subentry_id)
@@ -800,7 +807,10 @@ async def test_one_dwelling_refresh_failure_does_not_block_other(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
-async def test_failed_dwelling_recovers_and_creates_entities(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize("failures_before_success", [1, 3])
+async def test_failed_dwelling_recovers_and_creates_entities(
+    hass: HomeAssistant, freezer, caplog: pytest.LogCaptureFixture, failures_before_success: int
+) -> None:
     """A first discovery failure must not stop another dwelling or prevent later recovery."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -818,12 +828,13 @@ async def test_failed_dwelling_recovers_and_creates_entities(hass: HomeAssistant
         ],
     )
     entry.add_to_hass(hass)
-    failures = {"local-a": True}
+    failures = {"local-a": failures_before_success}
     client = AsyncMock()
 
     async def get_pds(local_id: str):
-        if failures.pop(local_id, False):
-            raise OCEAApiError("forbidden", status=403)
+        if failures.get(local_id, 0):
+            failures[local_id] -= 1
+            raise OCEAApiError("temporary", status=500)
         return [OCEAPdsData.from_api({"id": f"pds-{local_id}", "fluide": "EauFroide"})]
 
     client.get_pds.side_effect = get_pds
@@ -852,8 +863,29 @@ async def test_failed_dwelling_recovers_and_creates_entities(hass: HomeAssistant
         dwelling = next(
             item for item in entry.runtime_data.dwellings.values() if item.local_id == "local-a"
         )
-        await dwelling.coordinator.async_refresh()
-        await hass.async_block_till_done()
+        runtime = entry.runtime_data
+        warnings = [
+            record.getMessage() for record in caplog.records
+            if record.name == "custom_components.ocea_smart_building"
+        ]
+        assert any("Unable to initialize an OCEA dwelling" in message for message in warnings)
+        assert all(
+            sensitive not in message
+            for message in warnings
+            for sensitive in ("local-a", dwelling.subentry_id, "resident@example.com", "synthetic")
+        )
+        for remaining in range(failures_before_success):
+            calls_before = client.get_pds.await_count
+            freezer.tick(timedelta(seconds=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            assert client.get_pds.await_count == calls_before
+            freezer.tick(timedelta(hours=5, seconds=-1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            assert entry.runtime_data is runtime
+            if remaining < failures_before_success - 1:
+                assert registry.async_get_entity_id("binary_sensor", DOMAIN, first_unique) is None
         binary_id = registry.async_get_entity_id("binary_sensor", DOMAIN, first_unique)
         sensor_id = registry.async_get_entity_id(
             "sensor", DOMAIN, f"{DOMAIN}_local-a_pds-local-a_fuite"
@@ -861,6 +893,9 @@ async def test_failed_dwelling_recovers_and_creates_entities(hass: HomeAssistant
         assert binary_id is not None and hass.states.get(binary_id).state == "on"
         assert sensor_id is not None and hass.states.get(sensor_id).state == "0.01"
         assert registry.async_get(binary_id).config_subentry_id == dwelling.subentry_id
+        assert sum(
+            call.args == ("local-b",) for call in client.get_consumptions.await_args_list
+        ) >= failures_before_success + 1
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 

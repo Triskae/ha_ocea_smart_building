@@ -292,15 +292,15 @@ def test_resource_identifier_formats(reference):
     pds = schemas["Pds"]["properties"]
     device = schemas["Device"]["properties"]
 
-    assert resident["id"]["format"] == "uuid"
-    assert occupation["residentId"]["format"] == "uuid"
-    assert occupation["logementId"]["format"] == "uuid"
-    assert dwelling["id"]["format"] == "uuid"
-    assert pds["code"]["format"] == "uuid"
-    assert device["id"]["format"] == "uuid"
+    assert "format" not in resident["id"]
+    assert "format" not in occupation["residentId"]
+    assert "format" not in occupation["logementId"]
+    assert "format" not in dwelling["id"]
+    assert "format" not in pds["code"]
+    assert "format" not in device["id"]
     assert "format" not in pds["id"]
     assert "format" not in device["pdsId"]
-    assert spec["components"]["parameters"]["localId"]["schema"]["format"] == "uuid"
+    assert "format" not in spec["components"]["parameters"]["localId"]["schema"]
     assert "format" not in spec["components"]["parameters"]["pdsId"]["schema"]
 
 

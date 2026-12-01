@@ -140,7 +140,7 @@ The initial setup flow validates the submitted credentials through B2C,
 retrieves the typed resident, and checks dwelling access before saving anything.
 It creates an account-level config entry and its first dwelling subentry;
 additional dwellings can be added through the subentry flow without re-entering
-credentials. The account entry uses the validated resident UUID v4 as its unique
+credentials. The account entry uses the validated nonempty resident identifier as its unique
 ID. Reauthentication and reconfiguration compare this identity, preserve the
 configured dwellings, and update the title from validated resident data.
 During initial migration only the original email can be used until identity is
@@ -288,7 +288,7 @@ in `test_config_flow.py` and `test_setup.py`; coordinator and sensor behavior in
 - Entity unique IDs are derived from the dwelling and, for meter entities, the
   PDS identifier. Changing this scheme can orphan existing entities; treat it
   as a migration, not a cosmetic refactor.
-- The account config-entry unique ID is the validated resident UUID v4; each
+- The account config-entry unique ID is the validated nonempty resident identifier; each
   dwelling subentry's unique ID is its OCEA dwelling ID. Home Assistant entry
   and subentry IDs remain separate from both identifiers.
 - OCEA dwelling (`local_id`) and PDS identifiers are globally unique, so

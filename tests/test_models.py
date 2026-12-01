@@ -332,27 +332,45 @@ def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
 
 
 @pytest.mark.parametrize(
-    "factory",
+    "identifier",
     [
-        lambda: OCEAResident.from_api({
-            "resident": {"id": "11111111-1111-1111-8111-111111111111"},
-        }),
-        lambda: OCEADwellingDetails.from_api({
-            "local": {"id": "11111111-1111-1111-8111-111111111111"},
-        }),
-        lambda: OCEAPds.from_api({
-            "id": "ID-796",
-            "code": "11111111-1111-1111-8111-111111111111",
-        }),
-        lambda: OCEAMeter.from_api(
-            {"id": "ID-796", "fluide": "EauFroide"},
-            {"id": "11111111-1111-1111-8111-111111111111"},
-        ),
+        "11111111-1111-1111-8111-111111111111",
+        "77777777-7777-7777-8777-777777777777",
+        "44444444-4444-4444-8444-444444444444",
+        "opaque-id",
     ],
 )
-def test_uuid_resource_fields_reject_non_v4_uuid(factory) -> None:
-    with pytest.raises(OCEAApiError, match="UUID v4 required"):
-        factory()
+def test_technical_resource_identifiers_preserve_non_v4_and_opaque_values(
+    identifier: str,
+) -> None:
+    """Unconfirmed UUID conventions do not invalidate technical identifiers."""
+    occupation = OCEAOccupation.from_api({"residentId": identifier, "logementId": identifier})
+    dwelling = OCEADwellingDetails.from_api({"local": {"id": identifier}})
+    pds = OCEAPds.from_api({"id": "ID-796", "code": identifier})
+    meter = OCEAMeter.from_api({"id": "ID-796"}, {"id": identifier})
+    assert occupation.resident_id == occupation.dwelling_id == identifier
+    assert dwelling.local_id == pds.code == meter.device_id == identifier
+
+
+@pytest.mark.parametrize(
+    ("identifier", "expected"),
+    [
+        ("11111111-1111-1111-8111-111111111111", "11111111-1111-1111-8111-111111111111"),
+        ("77777777-7777-7777-8777-777777777777", "77777777-7777-7777-8777-777777777777"),
+        ("opaque-id", "opaque-id"),
+        ("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+    ],
+)
+def test_resident_identity_accepts_nonempty_identifiers(identifier: str, expected: str) -> None:
+    """Keep arbitrary IDs and retain the established UUID v4 normalization."""
+    resident = OCEAResident.from_api({"resident": {"id": identifier}})
+    assert resident.require_resident_id() == expected
+
+
+@pytest.mark.parametrize("identifier", [123, "", " "])
+def test_invalid_technical_identifier_is_not_silently_discarded(identifier: object) -> None:
+    with pytest.raises(OCEAApiError, match="Invalid PDS code"):
+        OCEAPds.from_api({"id": "ID-796", "code": identifier})
 
 
 def test_resident_deduplicates_and_does_not_infer_conflicting_statuses() -> None:

@@ -205,7 +205,7 @@ Before upgrading an existing single-dwelling installation, make a Home
 Assistant backup. Published v1 entries migrate in place to the
 account-plus-subentry structure, retaining their entry, entity and device IDs
 and Recorder history. Migration authenticates the original OCEA account and
-requires a valid resident UUID v4. It verifies the separately saved registries
+requires a nonempty resident identifier. It verifies the separately saved registries
 after a Home Assistant restart; a further restart can be needed if a registry
 must be reconciled. Adding new OCEA accounts remains blocked until pending
 migrations are verified.

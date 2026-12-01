@@ -324,7 +324,7 @@ components:
       name: localId
       in: path
       required: true
-      schema: {type: string, format: uuid}
+      schema: {type: string}
     pdsId:
       name: pdsId
       in: path
@@ -428,8 +428,7 @@ components:
           properties:
             id:
               type: [string, 'null']
-              format: uuid
-              description: UUID v4 resident identifier observed in resident responses; stability is not established by this observation alone.
+              description: UUID v4 observed; the integration requires a nonempty string, and identifier stability is not established by observation alone.
             nom: {type: [string, 'null']}
             prenom:
               type: [string, 'null']
@@ -447,12 +446,10 @@ components:
             properties:
               residentId:
                 type: [string, 'null']
-                format: uuid
-                description: Resident UUID v4 associated with the occupation.
+                description: Resident identifier associated with the occupation; UUID v4 is reported, but not guaranteed.
               logementId:
                 type: string
-                format: uuid
-                description: The integration expects a nonempty dwelling identifier.
+                description: The integration expects a nonempty dwelling identifier; UUID v4 is reported, but not guaranteed.
               dateDebut:
                 type: [string, 'null']
                 description: >-
@@ -496,8 +493,7 @@ components:
           properties:
             id:
               type: [string, 'null']
-              format: uuid
-              description: Dwelling identifier; UUID v4 is reported for observed OCEA identifiers.
+              description: Dwelling identifier; UUID v4 is reported, but not guaranteed.
             adresse:
               type: [object, 'null']
               description: >-
@@ -577,8 +573,7 @@ components:
           description: OCEA PDS resource identifier; it is not the UUID PDS code. The client also accepts integers.
         code:
           type: [string, 'null']
-          format: uuid
-          description: UUID v4 PDS code observed in PDS responses; legacy opaque strings remain accepted.
+          description: UUID v4 PDS code observed in PDS responses; the exhaustive format is not established.
         fluide: {$ref: '#/components/schemas/Fluid'}
         typeReleve: {$ref: '#/components/schemas/ReadingType'}
         emplacement:
@@ -597,8 +592,7 @@ components:
       properties:
         id:
           type: [string, 'null']
-          format: uuid
-          description: UUID v4 device identifier observed in matched device responses.
+          description: UUID v4 device identifier observed in matched device responses; the exhaustive format is not established.
         pdsId:
           type: [string, integer, 'null']
           description: The integration accepts a string, integer or null.

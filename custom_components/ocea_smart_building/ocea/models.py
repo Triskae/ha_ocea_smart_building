@@ -438,10 +438,10 @@ class OCEAOccupation:
             start=_instant(data.get("dateDebut")),
             end=_instant(data.get("dateFin")),
             open_ended="dateFin" in data and data["dateFin"] is None,
-            resident_id=_optional_uuid_v4(
+            resident_id=_optional_identifier(
                 data, "residentId", "resident identifier"
             ),
-            dwelling_id=_optional_uuid_v4(
+            dwelling_id=_optional_identifier(
                 data, "logementId", "dwelling identifier"
             ),
         )
@@ -484,18 +484,18 @@ class OCEAResident:
     resident_id_present: bool = field(default=True, compare=False)
 
     def require_resident_id(self) -> str:
-        """Return the canonical resident identity or report an invalid response."""
+        """Return a required resident identifier, preserving existing UUID v4 identities."""
         if not self.resident_id_present:
             raise OCEAResidentIdentityError("Resident identifier is missing")
         if self.resident_id is None:
             raise OCEAResidentIdentityError("Resident identifier is null")
+        if not isinstance(self.resident_id, str) or not self.resident_id.strip():
+            raise OCEAResidentIdentityError("Invalid resident identifier")
         try:
             parsed = UUID(self.resident_id)
-        except ValueError as err:
-            raise OCEAResidentIdentityError("Malformed resident identifier") from err
-        if parsed.version != 4:
-            raise OCEAResidentIdentityError("Resident identifier is not UUID v4")
-        return str(parsed)
+        except ValueError:
+            return self.resident_id
+        return str(parsed) if parsed.version == 4 else self.resident_id
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAResident:
@@ -508,7 +508,7 @@ class OCEAResident:
         if not isinstance(name, str):
             raise OCEAApiError("Invalid resident name")
         try:
-            resident_id = _optional_uuid_v4(resident, "id", "resident identifier")
+            resident_id = _optional_identifier(resident, "id", "resident identifier")
         except OCEAApiError as err:
             raise OCEAResidentIdentityError(str(err)) from err
         raw_occupations = data.get("occupations", [])
@@ -575,7 +575,7 @@ class OCEADwellingDetails:
         local = data.get("local")
         if not isinstance(local, dict):
             raise OCEAApiError("Invalid dwelling details")
-        local_id = _optional_uuid_v4(
+        local_id = _optional_identifier(
             cast(dict[str, object], local), "id", "dwelling identifier"
         )
         address = local.get("adresse")
@@ -616,22 +616,15 @@ def _optional_string(data: Mapping[str, object], key: str) -> str | None:
     return value
 
 
-def _optional_uuid_v4(
+def _optional_identifier(
     data: Mapping[str, object], key: str, description: str
 ) -> str | None:
-    """Validate UUID v4 values when present while preserving legacy string IDs."""
+    """Validate an optional identifier without changing its value."""
     value = data.get(key)
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
         raise OCEAApiError(f"Invalid {description}")
-    try:
-        parsed = UUID(value)
-    except ValueError:
-        # Synthetic/legacy OCEA fixtures may use opaque non-UUID placeholders.
-        return value
-    if parsed.version != 4:
-        raise OCEAApiError(f"Invalid {description}: UUID v4 required")
     return value
 
 
@@ -659,7 +652,7 @@ class OCEAPds:
         return cls(
             id=str(data.get("id", "")),
             fluid=str(data.get("fluide", "")),
-            code=_optional_uuid_v4(data, "code", "PDS code"),
+            code=_optional_identifier(data, "code", "PDS code"),
             location=_optional_string(data, "emplacement"),
             reading_type=_optional_string(data, "typeReleve"),
             fce=_optional_number(data, "fce"),
@@ -692,7 +685,7 @@ class OCEAMeter:
         device_id = _optional_string(device, "id")
         return cls(
             pds=OCEAPds.from_api(pds_data),
-            device_id=_optional_uuid_v4(
+            device_id=_optional_identifier(
                 {"id": device_id}, "id", "device identifier"
             ),
             serial_number=_optional_string(device, "numeroSerie"),

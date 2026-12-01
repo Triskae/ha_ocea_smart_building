@@ -139,7 +139,7 @@ async def test_user_flow_recovers_from_auth_error(hass: HomeAssistant) -> None:
     assert all(session.closed for session in sessions)
 
 
-@pytest.mark.parametrize("resident_id", [None, "", "not-an-uuid", "11111111-1111-1111-8111-111111111111"])
+@pytest.mark.parametrize("resident_id", [None, "", " "])
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_user_flow_rejects_invalid_resident_identity(
     hass: HomeAssistant, resident_id: str | None
@@ -160,18 +160,28 @@ async def test_user_flow_rejects_invalid_resident_identity(
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
+@pytest.mark.parametrize(
+    ("resident_id", "reported_id"),
+    [
+        (RESIDENT_ID, RESIDENT_ID),
+        ("opaque-resident", "opaque-resident"),
+        ("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+    ],
+)
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_user_flow_deduplicates_resident_not_email(hass: HomeAssistant) -> None:
+async def test_user_flow_deduplicates_resident_not_email(
+    hass: HomeAssistant, resident_id: str, reported_id: str
+) -> None:
     """A changed email cannot create a second entry for the same resident."""
     existing = MockConfigEntry(
-        domain=DOMAIN, version=3, unique_id=RESIDENT_ID,
+        domain=DOMAIN, version=3, unique_id=resident_id,
         data={CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD},
     )
     existing.add_to_hass(hass)
     with patch(
         "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
     ) as client_class:
-        client_class.return_value.get_resident.return_value = RESIDENT
+        client_class.return_value.get_resident.return_value = replace(RESIDENT, resident_id=reported_id)
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_EMAIL: "other@example.com", CONF_PASSWORD: OLD_PASSWORD}
@@ -181,8 +191,9 @@ async def test_user_flow_deduplicates_resident_not_email(hass: HomeAssistant) ->
     assert hass.config_entries.async_entries(DOMAIN) == [existing]
 
 
+@pytest.mark.parametrize("resident_id", [RESIDENT_ID, "opaque-resident"])
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_user_flow_allows_different_resident(hass: HomeAssistant) -> None:
+async def test_user_flow_allows_different_resident(hass: HomeAssistant, resident_id: str) -> None:
     """A different resident is not identified by an existing account's email."""
     existing = MockConfigEntry(
         domain=DOMAIN, version=3, unique_id="7bb10000-0000-4000-8000-000000000002",
@@ -195,7 +206,7 @@ async def test_user_flow_allows_different_resident(hass: HomeAssistant) -> None:
         ) as client_class,
         patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
     ):
-        client_class.return_value.get_resident.return_value = RESIDENT
+        client_class.return_value.get_resident.return_value = replace(RESIDENT, resident_id=resident_id)
         client_class.return_value.get_dwelling_details.return_value = OCEADwellingDetails(address=None)
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
@@ -203,7 +214,7 @@ async def test_user_flow_allows_different_resident(hass: HomeAssistant) -> None:
         )
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == RESIDENT_ID
+    assert result["result"].unique_id == resident_id
     assert existing in hass.config_entries.async_entries(DOMAIN)
 
 
@@ -616,6 +627,54 @@ async def test_dwelling_subentry_api_errors_abort(
         result = await hass.config_entries.subentries.async_init(
             (entry.entry_id, SUBENTRY_TYPE_DWELLING),
             context={"source": SOURCE_USER},
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [(OCEAApiError("server unavailable", status=500), "cannot_connect"), (TimeoutError(), "cannot_connect")],
+)
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_subentry_resident_lookup_errors_abort(
+    hass: HomeAssistant, config_entry: MockConfigEntry, failure: Exception, reason: str
+) -> None:
+    """A failed dwelling listing never presents an empty selector."""
+    with patch(
+        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+    ) as client_class:
+        client_class.return_value.get_resident.side_effect = failure
+        result = await hass.config_entries.subentries.async_init(
+            (config_entry.entry_id, SUBENTRY_TYPE_DWELLING), context={"source": SOURCE_USER}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("dwellings", "denied", "reason"),
+    [((), False, "no_occupation"), (RESIDENT.dwellings, True, "no_dwelling_access")],
+)
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_subentry_without_available_dwellings_aborts(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    dwellings,
+    denied: bool,
+    reason: str,
+) -> None:
+    with patch(
+        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+    ) as client_class:
+        client = client_class.return_value
+        client.get_resident.return_value = OCEAResident(
+            name="Synthetic", dwellings=dwellings, resident_id=RESIDENT_ID
+        )
+        if denied:
+            client.check_dwelling_access.side_effect = OCEAApiError("forbidden", status=403)
+        result = await hass.config_entries.subentries.async_init(
+            (config_entry.entry_id, SUBENTRY_TYPE_DWELLING), context={"source": SOURCE_USER}
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
@@ -1427,14 +1486,14 @@ async def test_abandon_dwelling_selection_discards_flow(hass: HomeAssistant) -> 
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_selector_translation_failure_can_be_retried(hass: HomeAssistant) -> None:
+async def test_selector_missing_translations_uses_safe_title(hass: HomeAssistant) -> None:
     with (
         patch(
             "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
         ) as client_class,
         patch(
             "custom_components.ocea_smart_building.config_flow.async_get_translations",
-            side_effect=RuntimeError("unavailable"),
+            return_value={},
         ),
         patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
     ):
@@ -1458,7 +1517,31 @@ async def test_selector_translation_failure_can_be_retried(hass: HomeAssistant) 
             {CONF_LOCAL_ID: selector.config["options"][0]["value"]},
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
+        subentry = next(iter(result["result"].subentries.values()))
+        assert subentry.title == "Dwelling"
+        assert subentry.unique_id not in subentry.title
         await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_selector_translation_unexpected_error_is_reported(hass: HomeAssistant) -> None:
+    with (
+        patch(
+            "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+        ) as client_class,
+        patch(
+            "custom_components.ocea_smart_building.config_flow.async_get_translations",
+            side_effect=RuntimeError("unavailable"),
+        ),
+    ):
+        client_class.return_value.get_resident.return_value = RESIDENT
+        client_class.return_value.get_dwelling_details.return_value = OCEADwellingDetails(address=None)
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unknown"}
 
 
 @pytest.mark.parametrize("filename", ["strings.json", "translations/en.json", "translations/fr.json"])

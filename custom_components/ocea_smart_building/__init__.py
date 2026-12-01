@@ -440,6 +440,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         session.detach()
         raise
     if _async_update_listener not in entry.update_listeners:
+        # Keep this listener on unload to reconcile subentry deletions while unloaded.
         entry.add_update_listener(_async_update_listener)
 
     async def stop_runtime() -> None:
@@ -478,13 +479,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
                         f"Authentication failed: {err}"
                     ) from err
                 _LOGGER.warning(
-                    "Unable to initialize OCEA dwelling %s; it will remain unavailable",
-                    subentry_id,
+                    "Unable to initialize an OCEA dwelling; it will remain unavailable",
                 )
             except (ConfigEntryNotReady, ClientError, TimeoutError):
                 _LOGGER.warning(
-                    "Unable to initialize OCEA dwelling %s; it will remain unavailable",
-                    subentry_id,
+                    "Unable to initialize an OCEA dwelling; it will remain unavailable",
                 )
             history = OCEAHistoryManager(
                 hass,
