@@ -59,7 +59,6 @@
       "legacy_entry": "Supprimez l'ancienne configuration OCEA incompatible, puis ajoutez à nouveau le compte.",
       "migration_pending": "Terminez l'authentification de l'ancienne configuration OCEA avant d'ajouter un compte.",
       "already_configured": "Ce logement est déjà configuré",
-      "unique_id_mismatch": "Le logement ne correspond pas à celui déjà configuré.",
       "reconfigure_successful": "La reconfiguration a réussi",
       "reauth_successful": "La ré-authentification a réussi"
     }
@@ -84,12 +83,6 @@
         "unknown": "Erreur inattendue"
       },
       "entry_type": "Logement",
-      "error": {
-        "invalid_auth": "Identifiants invalides",
-        "cannot_connect": "Impossible de se connecter au serveur OCEA",
-        "no_dwelling_access": "Aucun autre logement accessible n'a été trouvé.",
-        "unknown": "Erreur inattendue"
-      },
       "initiate_flow": {
         "user": "Ajouter un logement"
       },

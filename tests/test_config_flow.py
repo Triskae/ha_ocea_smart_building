@@ -1164,7 +1164,6 @@ def test_flow_translations_cover_fields_and_abort_reasons(filename: str) -> None
         assert set(config["step"][step]["data_description"]) == {CONF_EMAIL, CONF_PASSWORD}
     assert {
         "already_configured",
-        "unique_id_mismatch",
         "reauth_successful",
         "reconfigure_successful",
     } <= set(config["abort"])

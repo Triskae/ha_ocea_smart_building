@@ -254,10 +254,6 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         if _has_pending_identity(self.hass):
             return self.async_abort(reason="migration_pending")
         await self.async_set_unique_id(self._pending_resident_id)
-        if _has_incompatible_entries(self.hass):
-            return self.async_abort(reason="legacy_entry")
-        if _has_pending_identity(self.hass):
-            return self.async_abort(reason="migration_pending")
         self._abort_if_unique_id_configured(error="account_already_configured")
         if local_id in _configured_local_ids(self.hass):
             return self.async_abort(reason="already_configured")
@@ -401,7 +397,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="legacy_entry")
         errors: dict[str, str] = {}
 
-        if user_input is not None and not errors:
+        if user_input is not None:
             session = async_create_clientsession(
                 self.hass,
                 auto_cleanup=False,
@@ -481,7 +477,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             if password == PASSWORD_NOT_CHANGED:
                 password = entry.data[CONF_PASSWORD]
 
-        if user_input is not None and not errors:
+        if user_input is not None:
             session = async_create_clientsession(
                 self.hass,
                 auto_cleanup=False,

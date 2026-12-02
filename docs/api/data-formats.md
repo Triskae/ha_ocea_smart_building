@@ -23,7 +23,7 @@ separate objects in portal use.
 | API location | Meaning | Evidence and integration use |
 | --- | --- | --- |
 | `resident.id` | Resident account | UUID v4 observed, but any nonempty string is accepted for the account ConfigEntry unique ID. UUID v4 values remain canonicalized for compatibility. Stability across email changes is an operational assumption, not proven by a capture. |
-| `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; optional metadata, not used to replace account identity. |
+| `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; not used by the integration. |
 | `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | UUID v4 convention reported; `logementId` is the dwelling key used for subentries, API calls and private-cache keys. |
 | PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Not a UUID; distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. The client also accepts integers. |
 | PDS `code` | Measurement-point code | UUID v4 confirmed in the observation; a universal v4 contract is not established. Retained as metadata, not used in place of PDS `id`. |

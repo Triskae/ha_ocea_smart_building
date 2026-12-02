@@ -67,6 +67,7 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
+  # Initial discovery is cached; newly added meters require a reload.
   dynamic-devices: todo
   entity-category:
     status: exempt
@@ -79,6 +80,7 @@ rules:
   exception-translations: todo
   icon-translations: todo
   reconfiguration-flow: done
+  # The legacy transition has a repair issue, but account conflicts do not.
   repair-issues: todo
   stale-devices: todo
 

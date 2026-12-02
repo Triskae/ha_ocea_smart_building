@@ -59,7 +59,6 @@
       "legacy_entry": "Remove the incompatible old OCEA configuration, then add the account again.",
       "migration_pending": "Finish authentication of the existing OCEA configuration before adding an account.",
       "already_configured": "This dwelling is already configured",
-      "unique_id_mismatch": "The dwelling does not match the configured dwelling.",
       "reconfigure_successful": "Reconfiguration was successful",
       "reauth_successful": "Re-authentication was successful"
     }
@@ -84,12 +83,6 @@
         "unknown": "Unexpected error"
       },
       "entry_type": "Dwelling",
-      "error": {
-        "invalid_auth": "Invalid credentials",
-        "cannot_connect": "Cannot connect to OCEA server",
-        "no_dwelling_access": "No additional accessible dwelling was found.",
-        "unknown": "Unexpected error"
-      },
       "initiate_flow": {
         "user": "Add dwelling"
       },

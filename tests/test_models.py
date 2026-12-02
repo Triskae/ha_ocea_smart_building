@@ -10,7 +10,12 @@ import pytest
 
 from custom_components.ocea_smart_building.coordinator import OCEAMeterReading
 from custom_components.ocea_smart_building.entity import meter_device_info
-from custom_components.ocea_smart_building.ocea import OCEAApiError, OCEAMeter, OCEAPds
+from custom_components.ocea_smart_building.ocea import (
+    OCEAApiError,
+    OCEAMeter,
+    OCEAPds,
+    OCEAResidentIdentityError,
+)
 from custom_components.ocea_smart_building.ocea.models import (
     OccupationStatus,
     OCEAAddress,
@@ -309,9 +314,6 @@ def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
             "dateDebut": "2024-01-01T00:00:00Z",
         }],
     })
-    dwelling = OCEADwellingDetails.from_api({
-        "local": {"id": dwelling_id, "adresse": {}},
-    })
     pds = OCEAPds.from_api({
         "id": "ID-796",
         "code": pds_code,
@@ -323,9 +325,7 @@ def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
     )
 
     assert resident.resident_id == resident_id
-    assert resident.dwellings[0].occupations[0].resident_id == resident_id
-    assert resident.dwellings[0].occupations[0].dwelling_id == dwelling_id
-    assert dwelling.local_id == dwelling_id
+    assert resident.dwellings[0].local_id == dwelling_id
     assert pds.id == "ID-796"
     assert pds.code == pds_code
     assert meter.device_id == device_id
@@ -344,12 +344,19 @@ def test_technical_resource_identifiers_preserve_non_v4_and_opaque_values(
     identifier: str,
 ) -> None:
     """Unconfirmed UUID conventions do not invalidate technical identifiers."""
-    occupation = OCEAOccupation.from_api({"residentId": identifier, "logementId": identifier})
-    dwelling = OCEADwellingDetails.from_api({"local": {"id": identifier}})
     pds = OCEAPds.from_api({"id": "ID-796", "code": identifier})
     meter = OCEAMeter.from_api({"id": "ID-796"}, {"id": identifier})
-    assert occupation.resident_id == occupation.dwelling_id == identifier
-    assert dwelling.local_id == pds.code == meter.device_id == identifier
+    assert pds.code == meter.device_id == identifier
+
+
+def test_unused_resource_identifiers_do_not_reject_usable_data() -> None:
+    """Unconsumed metadata cannot invalidate otherwise usable dates or addresses."""
+    occupation = OCEAOccupation.from_api({
+        "residentId": [], "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None,
+    })
+    assert occupation.status(datetime(2026, 1, 1, tzinfo=timezone.utc)) is OccupationStatus.CURRENT
+    details = OCEADwellingDetails.from_api({"local": {"id": [], "adresse": {"ville": "Example"}}})
+    assert details.address == OCEAAddress(city="Example")
 
 
 @pytest.mark.parametrize(
@@ -358,6 +365,9 @@ def test_technical_resource_identifiers_preserve_non_v4_and_opaque_values(
         ("11111111-1111-1111-8111-111111111111", "11111111-1111-1111-8111-111111111111"),
         ("77777777-7777-7777-8777-777777777777", "77777777-7777-7777-8777-777777777777"),
         ("opaque-id", "opaque-id"),
+        ("  opaque-id  ", "  opaque-id  "),
+        ("  AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA  ",
+         "  AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA  "),
         ("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
     ],
 )
@@ -365,6 +375,14 @@ def test_resident_identity_accepts_nonempty_identifiers(identifier: str, expecte
     """Keep arbitrary IDs and retain the established UUID v4 normalization."""
     resident = OCEAResident.from_api({"resident": {"id": identifier}})
     assert resident.require_resident_id() == expected
+
+
+@pytest.mark.parametrize("resident", [{}, {"id": None}])
+def test_missing_or_null_resident_identity_cannot_identify_account(
+    resident: dict[str, object],
+) -> None:
+    with pytest.raises(OCEAResidentIdentityError):
+        OCEAResident.from_api({"resident": resident}).require_resident_id()
 
 
 def test_invalid_technical_identifier_is_not_silently_discarded() -> None:

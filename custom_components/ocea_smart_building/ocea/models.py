@@ -428,8 +428,6 @@ class OCEAOccupation:
     start: datetime | None
     end: datetime | None
     open_ended: bool
-    resident_id: str | None = None
-    dwelling_id: str | None = None
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAOccupation:
@@ -438,12 +436,6 @@ class OCEAOccupation:
             start=_instant(data.get("dateDebut")),
             end=_instant(data.get("dateFin")),
             open_ended="dateFin" in data and data["dateFin"] is None,
-            resident_id=_optional_identifier(
-                data, "residentId", "resident identifier"
-            ),
-            dwelling_id=_optional_identifier(
-                data, "logementId", "dwelling identifier"
-            ),
         )
 
     def status(self, now: datetime) -> OccupationStatus:
@@ -481,14 +473,11 @@ class OCEAResident:
     name: str
     dwellings: tuple[OCEADwelling, ...]
     resident_id: str | None = None
-    resident_id_present: bool = field(default=True, compare=False)
 
     def require_resident_id(self) -> str:
         """Return a required resident identifier, preserving existing UUID v4 identities."""
-        if not self.resident_id_present:
-            raise OCEAResidentIdentityError("Resident identifier is missing")
         if self.resident_id is None:
-            raise OCEAResidentIdentityError("Resident identifier is null")
+            raise OCEAResidentIdentityError("Resident identifier is missing or null")
         if not isinstance(self.resident_id, str) or not self.resident_id.strip():
             raise OCEAResidentIdentityError("Invalid resident identifier")
         try:
@@ -530,7 +519,6 @@ class OCEAResident:
                 for local_id, occupations in dwellings.items()
             ),
             resident_id=resident_id,
-            resident_id_present="id" in resident,
         )
 
 
@@ -567,7 +555,6 @@ class OCEADwellingDetails:
     """Validated details used to distinguish an accessible dwelling."""
 
     address: OCEAAddress | None
-    local_id: str | None = None
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEADwellingDetails:
@@ -575,17 +562,13 @@ class OCEADwellingDetails:
         local = data.get("local")
         if not isinstance(local, dict):
             raise OCEAApiError("Invalid dwelling details")
-        local_id = _optional_identifier(
-            cast(dict[str, object], local), "id", "dwelling identifier"
-        )
         address = local.get("adresse")
         if address is None:
-            return cls(address=None, local_id=local_id)
+            return cls(address=None)
         if not isinstance(address, dict):
             raise OCEAApiError("Invalid dwelling address")
         return cls(
             address=OCEAAddress.from_api(cast(dict[str, object], address)),
-            local_id=local_id,
         )
 
 
