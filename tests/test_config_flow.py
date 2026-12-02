@@ -110,6 +110,17 @@ async def test_user_flow_recovers_from_auth_error(hass: HomeAssistant) -> None:
     assert all(session.closed for session in sessions)
 
 
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_user_flow_waits_for_migrated_account_identity(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Do not create a duplicate account while its migrated identity is unknown."""
+    hass.config_entries.async_update_entry(config_entry, unique_id=None)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "migration_pending"
+
+
 @pytest.mark.parametrize("resident_id", [None, "", " "])
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_user_flow_rejects_invalid_resident_identity(
@@ -327,6 +338,37 @@ async def test_successful_reauthentication_preserves_entry_data(
     assert config_entry.data["access_token"] == "hidden-token"
     assert config_entry.unique_id == RESIDENT_ID
     schedule_reload.assert_called_once_with(config_entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("matching_dwelling", "email", "accepted"),
+    [(True, OLD_EMAIL, True), (False, OLD_EMAIL, False), (True, "other@example.com", False)],
+)
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_reauthentication_initializes_migrated_identity(
+    hass: HomeAssistant, config_entry: MockConfigEntry, matching_dwelling: bool,
+    email: str, accepted: bool,
+) -> None:
+    """Only attach new credentials to a migrated entry with a matching dwelling."""
+    hass.config_entries.async_update_entry(config_entry, unique_id=None)
+    resident = RESIDENT if matching_dwelling else replace(RESIDENT, dwellings=())
+    with (
+        patch("custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True)
+        as client,
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
+        client.return_value.get_resident.return_value = resident
+        result = await _async_init_reauth(hass, config_entry)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_EMAIL: email, CONF_PASSWORD: "new-secret"}
+        )
+    if accepted:
+        assert result["reason"] == "reauth_successful"
+        assert config_entry.unique_id == RESIDENT_ID
+    else:
+        assert result["errors"] == {"base": "account_mismatch"}
+        assert config_entry.unique_id is None
+        assert config_entry.data[CONF_PASSWORD] == OLD_PASSWORD
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")

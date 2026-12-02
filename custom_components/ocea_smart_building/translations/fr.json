@@ -57,6 +57,7 @@
     "abort": {
       "account_already_configured": "Ce compte OCEA est déjà configuré",
       "legacy_entry": "Supprimez l'ancienne configuration OCEA incompatible, puis ajoutez à nouveau le compte.",
+      "migration_pending": "Terminez l'authentification de l'ancienne configuration OCEA avant d'ajouter un compte.",
       "already_configured": "Ce logement est déjà configuré",
       "unique_id_mismatch": "Le logement ne correspond pas à celui déjà configuré.",
       "reconfigure_successful": "La reconfiguration a réussi",
@@ -148,7 +149,8 @@
       "meter_readings_available": "Lectures de compteurs disponibles",
       "meter_readings_unavailable": "Lectures de compteurs indisponibles",
       "dwelling_count": "Nombre de logements",
-      "dwelling_status": "Disponibilité des logements"
+      "dwellings_available": "Logements disponibles",
+      "dwellings_unavailable": "Logements indisponibles"
     }
   }
 }

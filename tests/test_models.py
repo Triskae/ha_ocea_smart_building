@@ -237,10 +237,7 @@ def test_meter_reading_keeps_consumption_metadata() -> None:
 )
 def test_invalid_device_fields_are_explicit_errors(field: str, value: object) -> None:
     """Reject invalid response types without including field values in errors."""
-    with pytest.raises(
-        OCEAApiError,
-        match="Invalid device identifier" if field == "id" else "Invalid meter field",
-    ):
+    with pytest.raises(OCEAApiError, match="Invalid meter field"):
         OCEAMeter.from_api({"id": "pds-1"}, {field: value})
 
 
@@ -370,10 +367,14 @@ def test_resident_identity_accepts_nonempty_identifiers(identifier: str, expecte
     assert resident.require_resident_id() == expected
 
 
-@pytest.mark.parametrize("identifier", [123, "", " "])
-def test_invalid_technical_identifier_is_not_silently_discarded(identifier: object) -> None:
-    with pytest.raises(OCEAApiError, match="Invalid PDS code"):
-        OCEAPds.from_api({"id": "ID-796", "code": identifier})
+def test_invalid_technical_identifier_is_not_silently_discarded() -> None:
+    with pytest.raises(OCEAApiError):
+        OCEAPds.from_api({"id": "ID-796", "code": 123})
+
+
+def test_optional_meter_identifiers_accept_empty_strings() -> None:
+    assert OCEAPds.from_api({"id": "ID-796", "code": ""}).code == ""
+    assert OCEAMeter.from_api({"id": "ID-796"}, {"id": ""}).device_id == ""
 
 
 def test_resident_deduplicates_and_does_not_infer_conflicting_statuses() -> None:

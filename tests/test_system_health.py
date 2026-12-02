@@ -43,7 +43,8 @@ def test_system_health_info_labels_are_translated() -> None:
         "can_reach_server",
         "last_update_success",
         "dwelling_count",
-        "dwelling_status",
+        "dwellings_available",
+        "dwellings_unavailable",
         "meter_count",
         "meter_readings_available",
         "meter_readings_unavailable",
@@ -163,7 +164,8 @@ async def test_system_health_info_reports_available_meter_readings(
     assert info["meter_readings_available"] == 1
     assert info["meter_readings_unavailable"] == 0
     assert info["dwelling_count"] == 1
-    assert info["dwelling_status"] == {"Dwelling 1": "available"}
+    assert info["dwellings_available"] == 1
+    assert info["dwellings_unavailable"] == 0
     assert await info["can_reach_server"] == "ok"
 
 
@@ -262,10 +264,8 @@ async def test_system_health_info_aggregates_all_loaded_entries(
 
     assert info["last_update_success"] is False
     assert info["dwelling_count"] == 2
-    assert info["dwelling_status"] == {
-        "Dwelling 1": "available",
-        "Dwelling 2": "unavailable",
-    }
+    assert info["dwellings_available"] == 1
+    assert info["dwellings_unavailable"] == 1
     assert info["meter_count"] == 2
     assert info["meter_readings_available"] == 1
     assert info["meter_readings_unavailable"] == 1
@@ -315,7 +315,8 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
         assert info == {
             "last_update_success": True,
             "dwelling_count": 1,
-            "dwelling_status": {"Dwelling 1": "available"},
+            "dwellings_available": 1,
+            "dwellings_unavailable": 0,
             "meter_count": 1,
             "meter_readings_available": 1,
             "meter_readings_unavailable": 0,

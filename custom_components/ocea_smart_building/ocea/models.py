@@ -652,7 +652,7 @@ class OCEAPds:
         return cls(
             id=str(data.get("id", "")),
             fluid=str(data.get("fluide", "")),
-            code=_optional_identifier(data, "code", "PDS code"),
+            code=_optional_string(data, "code"),
             location=_optional_string(data, "emplacement"),
             reading_type=_optional_string(data, "typeReleve"),
             fce=_optional_number(data, "fce"),
@@ -684,7 +684,7 @@ class OCEAMeter:
         device = device_data or {}
         return cls(
             pds=OCEAPds.from_api(pds_data),
-            device_id=_optional_identifier(device, "id", "device identifier"),
+            device_id=_optional_string(device, "id"),
             serial_number=_optional_string(device, "numeroSerie"),
             installation_date=_optional_string(device, "datePose"),
             correction_factor=_optional_number(device, "fc"),

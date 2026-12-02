@@ -15,9 +15,8 @@ from urllib.parse import quote
 
 from aiohttp import ClientSession, ClientTimeout
 
-from ..const import MAX_CONCURRENT_API_REQUESTS
 from .auth import OCEAAuthentication
-from .const import API_BASE, B2C_REDIRECT_URI
+from .const import API_BASE, B2C_REDIRECT_URI, MAX_CONCURRENT_API_REQUESTS
 from .exceptions import OCEAApiError, OCEAAuthError
 from .models import (
     OCEAConsumptionRequest,

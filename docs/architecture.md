@@ -155,8 +155,11 @@ coordinator refresh discovers that dwelling's supported water and CETC meters
 and associated device metadata. Meter discovery is cached for the loaded
 dwelling. A failed initial discovery is retried by that dwelling's coordinator,
 without blocking other dwellings; its entities are added when discovery succeeds.
+If every configured dwelling fails its first refresh, Home Assistant retries
+the account setup instead of waiting for the normal polling interval.
 The coordinator then fetches dwelling totals and each discovered
-meter's current-month readings on the five-hour interval. Entity platforms
+meter's current-month historical readings on the five-hour interval; these are
+not real-time measurements. Entity platforms
 expose leak estimates and alerts to Home Assistant, while each history manager
 imports dated water and CETC PDS readings and separate dwelling water and CETC
 readings as external statistics.
@@ -165,15 +168,14 @@ Recorder history into the external statistics; existing Recorder data is not
 explicitly deleted. Dashboards and automations using those sensors need updating.
 A parent with no dwellings remains loaded and listens for additions.
 
-Schema-version 1 and 2 entries and unfinished development transitions are
-rejected with a repair issue, not migrated. New account creation is blocked
-until incompatible entries are removed, so an unknown old identity cannot
-produce an ambiguous duplicate. The user must remove and re-add the account;
-Home Assistant removes the old registries and the integration removes private
-caches, but the integration does not explicitly remove Recorder data or
-statistics. No old entries are merged or registry entries transferred. A
-development transition marker is recognized only to reject such entries; no
-historical journal is read, written or removed.
+Schema-version 1 and 2 entries are migrated without network access. The old
+dwelling becomes a subentry, existing registry entries are associated with it,
+and any entry-keyed history cache is copied to the hashed dwelling key. A
+durable marker permits registry reconciliation after an interrupted save. The
+parent identity is established from the authenticated resident during setup;
+an existing identity is never replaced, and a conflicting account blocks setup.
+Old entries are not automatically merged. Unfinished development transitions
+remain unsupported.
 Dwelling fluid discovery does not depend on PDS discovery and uses the same
 supported-fluid metadata. The front-end identifies the thermal fluid as `Cetc` and
 maps it to kWh; the client classifies generic, water, RFC and unclassified

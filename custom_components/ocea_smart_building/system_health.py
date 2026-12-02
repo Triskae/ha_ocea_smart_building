@@ -11,7 +11,7 @@ from .const import DOMAIN
 from .coordinator import OCEAConfigEntry
 from .ocea.const import API_BASE
 
-SystemHealthValue = int | bool | dict[str, str] | Awaitable[str | dict[str, str]]
+SystemHealthValue = int | bool | Awaitable[str | dict[str, str]]
 
 
 @callback
@@ -39,12 +39,11 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, SystemHealthValue
             dwelling.coordinator.last_update_success for dwelling in dwellings
         )
         info["dwelling_count"] = len(dwellings)
-        info["dwelling_status"] = {
-            f"Dwelling {index}": (
-                "available" if dwelling.coordinator.last_update_success else "unavailable"
-            )
-            for index, dwelling in enumerate(dwellings, 1)
-        }
+        available_dwellings = sum(
+            dwelling.coordinator.last_update_success for dwelling in dwellings
+        )
+        info["dwellings_available"] = available_dwellings
+        info["dwellings_unavailable"] = len(dwellings) - available_dwellings
 
         data_dwellings = [
             dwelling for dwelling in dwellings if dwelling.coordinator.data is not None

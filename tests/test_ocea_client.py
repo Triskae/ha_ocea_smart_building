@@ -11,10 +11,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from custom_components.ocea_smart_building.const import (
-    MAX_CONCURRENT_API_REQUESTS,
-    UA,
-)
+from custom_components.ocea_smart_building.const import UA
 from custom_components.ocea_smart_building.ocea import (
     OCEAAddress,
     OCEAApiClient,
@@ -23,6 +20,7 @@ from custom_components.ocea_smart_building.ocea import (
     OCEADwellingDetails,
     OCEAResident,
 )
+from custom_components.ocea_smart_building.ocea.const import MAX_CONCURRENT_API_REQUESTS
 
 pytestmark = pytest.mark.usefixtures("local_http_only")
 

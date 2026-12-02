@@ -42,6 +42,7 @@ from .ocea import (
     OCEAApiError,
     OCEAAuthError,
     OCEADwelling,
+    OCEAResident,
     OCEAResidentIdentityError,
 )
 
@@ -161,6 +162,14 @@ def _has_incompatible_entries(hass: HomeAssistant) -> bool:
     )
 
 
+def _has_pending_identity(hass: HomeAssistant) -> bool:
+    """Prevent creating a duplicate while an account identity is unresolved."""
+    return any(
+        entry.version == 3 and entry.unique_id is None
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
 def _subentry_data(local_id: str, title: str) -> dict[str, object]:
     """Build the public config-flow shape for one dwelling subentry."""
     return {
@@ -180,6 +189,27 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
     _pending_name: str
     _pending_resident_id: str
     _dwelling_choices: list[_DwellingChoice]
+
+    def _resident_matches_entry(
+        self, entry: ConfigEntry, resident_id: str, resident: OCEAResident, email: str
+    ) -> bool:
+        """Validate an established identity or recover an uninitialized legacy one."""
+        if entry.unique_id is not None:
+            return entry.unique_id == resident_id
+        if email.strip().casefold() != entry.data[CONF_EMAIL].strip().casefold():
+            return False
+        existing = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, resident_id
+        )
+        if existing is not None and existing.entry_id != entry.entry_id:
+            return False
+        local_ids = {
+            subentry.data[CONF_LOCAL_ID] for subentry in entry.subentries.values()
+        }
+        if not local_ids.intersection(dwelling.local_id for dwelling in resident.dwellings):
+            return False
+        self.hass.config_entries.async_update_entry(entry, unique_id=resident_id)
+        return True
 
     @classmethod
     @callback
@@ -221,9 +251,13 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         """Create an account entry and its first validated dwelling subentry."""
         if _has_incompatible_entries(self.hass):
             return self.async_abort(reason="legacy_entry")
+        if _has_pending_identity(self.hass):
+            return self.async_abort(reason="migration_pending")
         await self.async_set_unique_id(self._pending_resident_id)
         if _has_incompatible_entries(self.hass):
             return self.async_abort(reason="legacy_entry")
+        if _has_pending_identity(self.hass):
+            return self.async_abort(reason="migration_pending")
         self._abort_if_unique_id_configured(error="account_already_configured")
         if local_id in _configured_local_ids(self.hass):
             return self.async_abort(reason="already_configured")
@@ -244,6 +278,8 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         """Validate credentials and discover the account's accessible dwellings."""
         if _has_incompatible_entries(self.hass):
             return self.async_abort(reason="legacy_entry")
+        if _has_pending_identity(self.hass):
+            return self.async_abort(reason="migration_pending")
         errors: dict[str, str] = {}
         self._dwelling_choices = []
         if user_input is not None:
@@ -382,7 +418,9 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 await client.validate_credentials()
                 resident = await client.get_resident()
                 resident_id = resident.require_resident_id()
-                if resident_id != entry.unique_id:
+                if not self._resident_matches_entry(
+                    entry, resident_id, resident, user_input[CONF_EMAIL]
+                ):
                     errors["base"] = "account_mismatch"
             except OCEAResidentIdentityError:
                 errors["base"] = "invalid_resident_id"
@@ -460,7 +498,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                 await client.validate_credentials()
                 resident = await client.get_resident()
                 resident_id = resident.require_resident_id()
-                if resident_id != entry.unique_id:
+                if not self._resident_matches_entry(entry, resident_id, resident, email):
                     errors["base"] = "account_mismatch"
             except OCEAResidentIdentityError:
                 errors["base"] = "invalid_resident_id"

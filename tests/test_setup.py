@@ -31,8 +31,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
 )
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
@@ -47,6 +49,7 @@ from custom_components.ocea_smart_building import (
     PLATFORMS,
     _async_reconcile_history_caches,
     _async_update_listener,
+    async_migrate_entry,
     async_remove_entry,
     async_setup_entry,
 )
@@ -97,7 +100,7 @@ def _account_entry(
 
 @pytest.mark.parametrize(
     ("version", "extra_data"),
-    [(1, {}), (2, {}), (3, {LEGACY_TRANSITION_KEY: "awaiting_restart"})],
+    [(3, {LEGACY_TRANSITION_KEY: "awaiting_restart"})],
 )
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
 async def test_incompatible_entry_requires_replacement(
@@ -128,6 +131,212 @@ async def test_incompatible_entry_requires_replacement(
         assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
 
 
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_migrate_single_dwelling_and_resume(
+    hass: HomeAssistant, version: int
+) -> None:
+    """Preserve registries and cached history even if migration is interrupted."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=version, unique_id="old-id",
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "synthetic",
+              CONF_LOCAL_ID: "local", "hidden": "value"},
+    )
+    entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "local_pds")},
+        name="Meter",
+    )
+    devices.async_update_device(device.id, name_by_user="Custom meter")
+    registry = er.async_get(hass)
+    leak = registry.async_get_or_create(
+        "binary_sensor", DOMAIN, f"{DOMAIN}_local_pds_fuite_detectee",
+        config_entry=entry, device_id=device.id, suggested_object_id="custom_leak",
+    )
+    registry.async_update_entity(leak.entity_id, name="Custom leak")
+    obsolete = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{DOMAIN}_local_pds_eau_froide", config_entry=entry,
+    )
+    legacy = history_store(hass, entry.entry_id)
+    cache = history_store(hass, history_storage_key("local"))
+    await legacy.async_save({"meters": {"existing": {}}})
+    with (
+        patch.object(Store, "async_save", side_effect=OSError("disk unavailable")),
+        pytest.raises(OSError, match="disk unavailable"),
+    ):
+        await async_migrate_entry(hass, entry)
+    assert entry.version == version
+    assert len(entry.subentries) == 1
+    assert await legacy.async_load() == {"meters": {"existing": {}}}
+
+    assert await async_migrate_entry(hass, entry)
+    assert await async_migrate_entry(hass, entry)
+    assert entry.version == 3
+    assert entry.unique_id is None
+    assert entry.data["hidden"] == "value"
+    assert CONF_LOCAL_ID not in entry.data
+    subentry = next(iter(entry.subentries.values()))
+    assert subentry.unique_id == "local"
+    assert registry.async_get(leak.entity_id).config_subentry_id == subentry.subentry_id
+    assert registry.async_get(leak.entity_id).name == "Custom leak"
+    assert registry.async_get(obsolete.entity_id).config_subentry_id == subentry.subentry_id
+    current_device = devices.async_get(device.id)
+    assert current_device.name_by_user == "Custom meter"
+    assert current_device.config_entries_subentries[entry.entry_id] == {subentry.subentry_id}
+    assert await cache.async_load() == {"meters": {"existing": {}}}
+    assert await history_store(hass, entry.entry_id).async_load() is None
+
+    # Simulate the config entry being saved before either registry.
+    registry.async_update_entity(leak.entity_id, config_subentry_id=None)
+    devices.async_update_device(
+        device.id, add_config_entry_id=entry.entry_id, add_config_subentry_id=None
+    )
+    devices.async_update_device(
+        device.id, remove_config_entry_id=entry.entry_id,
+        remove_config_subentry_id=subentry.subentry_id,
+    )
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
+              **{"return_value.get_resident.return_value": _RESIDENT}),
+        patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True),
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.unique_id == "resident-id"
+        assert registry.async_get(leak.entity_id).config_subentry_id == subentry.subentry_id
+        assert devices.async_get(device.id).config_entries_subentries[entry.entry_id] == {
+            subentry.subentry_id
+        }
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_migrate_does_not_duplicate_dwelling(hass: HomeAssistant) -> None:
+    """Reject a duplicate without changing either entry."""
+    other = _account_entry()
+    other.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, unique_id="legacy",
+        data={CONF_LOCAL_ID: "local"},
+    )
+    entry.add_to_hass(hass)
+    assert not await async_migrate_entry(hass, entry)
+    assert entry.version == 2
+    assert not entry.subentries
+
+
+async def test_migration_with_no_history_cache(hass: HomeAssistant) -> None:
+    """A 1.2.1 installation did not have a private history cache."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=1, unique_id="legacy",
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "synthetic",
+              CONF_LOCAL_ID: "local"},
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry)
+    assert await history_store(hass, history_storage_key("local")).async_load() is None
+
+
+async def test_migrated_identity_does_not_replace_an_existing_account(
+    hass: HomeAssistant,
+) -> None:
+    """Leave both entries intact when another entry already owns the resident ID."""
+    existing = _account_entry(local_id="other")
+    existing.add_to_hass(hass)
+    migrated = MockConfigEntry(
+        domain=DOMAIN, version=3, unique_id=None,
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "synthetic"},
+        subentries_data=[{
+            "data": {CONF_LOCAL_ID: "local"},
+            "subentry_type": SUBENTRY_TYPE_DWELLING,
+            "title": "Dwelling",
+            "unique_id": "local",
+        }],
+    )
+    migrated.add_to_hass(hass)
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
+              **{"return_value.get_resident.return_value": _RESIDENT}),
+        pytest.raises(ConfigEntryError, match="already belongs"),
+    ):
+        await async_setup_entry(hass, migrated)
+    assert existing.unique_id == "resident-id"
+    assert migrated.unique_id is None
+    assert len(migrated.subentries) == 1
+
+
+async def test_removing_legacy_entry_removes_only_its_cache(hass: HomeAssistant) -> None:
+    """The pre-subentry history cache used the entry ID, not the local ID."""
+    entry = MockConfigEntry(domain=DOMAIN, version=2, data={CONF_LOCAL_ID: "local"})
+    legacy = history_store(hass, entry.entry_id)
+    unrelated = history_store(hass, history_storage_key("other"))
+    await legacy.async_save({"meters": {}})
+    await unrelated.async_save({"meters": {"other": {}}})
+    await async_remove_entry(hass, entry)
+    await async_remove_entry(hass, entry)
+    assert await legacy.async_load() is None
+    assert await unrelated.async_load() == {"meters": {"other": {}}}
+
+
+async def test_removing_release_121_entry_without_cache(hass: HomeAssistant) -> None:
+    """Removing a pre-history installation succeeds even without a store."""
+    entry = MockConfigEntry(domain=DOMAIN, version=1, data={CONF_LOCAL_ID: "local"})
+    await async_remove_entry(hass, entry)
+    await async_remove_entry(hass, entry)
+
+
+async def test_removing_interrupted_migration_cleans_copied_cache(hass: HomeAssistant) -> None:
+    """The cache can be saved before the migrated entry and subentry are persisted."""
+    entry = MockConfigEntry(domain=DOMAIN, version=2, data={CONF_LOCAL_ID: "local"})
+    await history_store(hass, history_storage_key("local")).async_save({"meters": {}})
+    await async_remove_entry(hass, entry)
+    assert await history_store(hass, history_storage_key("local")).async_load() is None
+
+
+async def test_removing_multiple_dwellings_cleans_only_owned_caches(
+    hass: HomeAssistant,
+) -> None:
+    """Remove configured and offline-removed dwelling caches but not another account's."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=3, unique_id="resident-a",
+        data={CONF_KNOWN_LOCAL_IDS: ["removed", "local-a"]},
+        subentries_data=[
+            {
+                "data": {CONF_LOCAL_ID: local_id},
+                "subentry_type": SUBENTRY_TYPE_DWELLING,
+                "title": "Dwelling",
+                "unique_id": local_id,
+            }
+            for local_id in ("local-a", "local-b")
+        ],
+    )
+    entry.add_to_hass(hass)
+    other = _account_entry(local_id="other")
+    other.add_to_hass(hass)
+    for local_id in ("removed", "local-a", "local-b", "other"):
+        await history_store(hass, history_storage_key(local_id)).async_save({"meters": {}})
+    await async_remove_entry(hass, entry)
+    for local_id in ("removed", "local-a", "local-b"):
+        assert await history_store(hass, history_storage_key(local_id)).async_load() is None
+    assert await history_store(hass, history_storage_key("other")).async_load() == {
+        "meters": {}
+    }
+
+
+async def test_removing_entry_retains_cache_used_by_another_entry(hass: HomeAssistant) -> None:
+    """Never remove a dwelling cache while another entry still references it."""
+    first = _account_entry()
+    first.add_to_hass(hass)
+    other = _account_entry()
+    other.add_to_hass(hass)
+    store = history_store(hass, history_storage_key("local"))
+    await store.async_save({"meters": {"existing": {}}})
+    await async_remove_entry(hass, first)
+    assert await history_store(hass, history_storage_key("local")).async_load() == {
+        "meters": {"existing": {}}
+    }
+
+
 async def test_setup_rejects_different_resident_before_creating_entities(
     hass: HomeAssistant,
 ) -> None:
@@ -144,6 +353,33 @@ async def test_setup_rejects_different_resident_before_creating_entities(
         )
         await async_setup_entry(hass, entry)
     forward.assert_not_called()
+
+
+@pytest.mark.parametrize("existing_id", [None, "established-id"])
+async def test_setup_hydrates_only_missing_dwelling_identity(
+    hass: HomeAssistant, existing_id: str | None
+) -> None:
+    """Hydrate a missing subentry ID without changing an established one."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=3, unique_id="resident-id",
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "synthetic"},
+        subentries_data=[{
+            "data": {CONF_LOCAL_ID: "local"},
+            "subentry_type": SUBENTRY_TYPE_DWELLING,
+            "title": "Dwelling",
+            "unique_id": existing_id,
+        }],
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
+              **{"return_value.get_resident.return_value": _RESIDENT}),
+        patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True),
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+        patch.object(hass.config_entries, "async_forward_entry_setups"),
+    ):
+        assert await async_setup_entry(hass, entry)
+    assert next(iter(entry.subentries.values())).unique_id == (existing_id or "local")
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
@@ -289,7 +525,7 @@ async def test_one_dwelling_refresh_failure_does_not_block_other(
     ):
         coordinators = [MagicMock(), MagicMock()]
         coordinators[0].async_config_entry_first_refresh = AsyncMock(
-            side_effect=OCEAApiError("forbidden", status=403)
+            side_effect=ConfigEntryNotReady("unavailable")
         )
         coordinators[1].async_config_entry_first_refresh = AsyncMock()
         coordinator_class.side_effect = coordinators
@@ -298,6 +534,25 @@ async def test_one_dwelling_refresh_failure_does_not_block_other(
 
     assert len(entry.runtime_data.dwellings) == 2
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_all_dwellings_unavailable_retries_setup(hass: HomeAssistant) -> None:
+    """Retry promptly through Home Assistant when no dwelling initializes."""
+    entry = _account_entry()
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
+              **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+        patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True)
+        as coordinator,
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True)
+        as history,
+        pytest.raises(ConfigEntryNotReady, match="No OCEA dwelling"),
+    ):
+        coordinator.return_value.async_config_entry_first_refresh.side_effect = ConfigEntryNotReady
+        await async_setup_entry(hass, entry)
+    history.return_value.async_stop.assert_awaited_once()
+    assert client.call_args.kwargs["session"].closed
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
@@ -363,11 +618,14 @@ async def test_failed_dwelling_recovers_and_creates_entities(
             record.getMessage() for record in caplog.records
             if record.name == "custom_components.ocea_smart_building"
         ]
-        assert any("Unable to initialize an OCEA dwelling" in message for message in warnings)
+        assert any(
+            "Unable to initialize OCEA dwelling" in message
+            and dwelling.subentry_id in message for message in warnings
+        )
         assert all(
             sensitive not in message
             for message in warnings
-            for sensitive in ("local-a", dwelling.subentry_id, "resident@example.com", "synthetic")
+            for sensitive in ("local-a", "resident@example.com", "synthetic")
         )
         for remaining in range(failures_before_success):
             calls_before = client.get_pds.await_count
@@ -439,7 +697,7 @@ async def test_parent_remains_loaded_when_last_dwelling_is_removed(
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
-async def test_replacing_legacy_entry_preserves_recorder_data(
+async def test_migrating_legacy_entry_preserves_recorder_data(
     hass: HomeAssistant, real_recorder: Recorder,
 ) -> None:
     """Keep leak entities and Recorder data without recreating old sensors."""
@@ -459,6 +717,11 @@ async def test_replacing_legacy_entry_preserves_recorder_data(
             f"{DOMAIN}_local_pds-1_eau_froide",
         )
     ]
+    old_leak = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{DOMAIN}_local_pds-1_fuite",
+        config_entry=entry, suggested_object_id="custom_leak",
+    )
+    registry.async_update_entity(old_leak.entity_id, name="Custom leak")
     start = dt_util.utcnow() - timedelta(minutes=1)
     stats_start = dt_util.utcnow().replace(
         minute=0, second=0, microsecond=0
@@ -492,10 +755,6 @@ async def test_replacing_legacy_entry_preserves_recorder_data(
     for old in old_entities:
         hass.states.async_remove(old.entity_id)
 
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    assert await hass.config_entries.async_remove(entry.entry_id)
-    entry = _account_entry()
-    entry.add_to_hass(hass)
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
@@ -531,6 +790,8 @@ async def test_replacing_legacy_entry_preserves_recorder_data(
                 "binary_sensor", DOMAIN, f"{DOMAIN}_local_pds-1_fuite_detectee"
             )
             assert hass.states.get(leak_id).state == "0.01"
+            assert leak_id == old_leak.entity_id
+            assert registry.async_get(leak_id).name == "Custom leak"
             assert hass.states.get(binary_id).state == "on"
             subentry_id = next(iter(entry.subentries))
             for entity_id in (leak_id, binary_id):
@@ -539,7 +800,7 @@ async def test_replacing_legacy_entry_preserves_recorder_data(
             for old in old_entities:
                 state = hass.states.get(old.entity_id)
                 assert state is None or state.state == "unavailable"
-                assert registry.async_get(old.entity_id) is None
+                assert registry.async_get(old.entity_id) is not None
             assert await hass.config_entries.async_unload(entry.entry_id)
     await real_recorder.async_block_till_done()
     assert await real_recorder.async_add_executor_job(recorded_statistics) == before_stats

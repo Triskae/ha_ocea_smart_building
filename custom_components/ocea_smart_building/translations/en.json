@@ -57,6 +57,7 @@
     "abort": {
       "account_already_configured": "This OCEA account is already configured",
       "legacy_entry": "Remove the incompatible old OCEA configuration, then add the account again.",
+      "migration_pending": "Finish authentication of the existing OCEA configuration before adding an account.",
       "already_configured": "This dwelling is already configured",
       "unique_id_mismatch": "The dwelling does not match the configured dwelling.",
       "reconfigure_successful": "Reconfiguration was successful",
@@ -148,7 +149,8 @@
       "meter_readings_available": "Available meter readings",
       "meter_readings_unavailable": "Unavailable meter readings",
       "dwelling_count": "Number of dwellings",
-      "dwelling_status": "Dwelling availability"
+      "dwellings_available": "Available dwellings",
+      "dwellings_unavailable": "Unavailable dwellings"
     }
   }
 }

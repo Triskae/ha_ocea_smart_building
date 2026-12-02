@@ -192,8 +192,7 @@ Open Settings → Devices & Services → OCEA Smart Building, then select the na
 If Home Assistant requests reauthentication, sign in with the same OCEA account
 used for the entry. A successful reauthentication also
 refreshes the account entry name. Reauthentication and reconfiguration retain
-all configured dwellings. If a dwelling is missing or no longer accessible,
-restore access with OCEA and retry.
+all configured dwellings even if a dwelling is no longer accessible.
 
 Removing a dwelling subentry removes its devices and entities and its private
 history cache; imported Recorder statistics are not deleted. Review automations,
@@ -201,26 +200,28 @@ dashboards and other references before removal. Removing the account entry
 removes all of its dwelling subentries and their caches, but also leaves
 Recorder statistics intact.
 
-### Replacing an incompatible installation
+### Upgrading an existing installation
 
-Older single-dwelling configurations (schema versions 1 and 2) and unfinished
-development transitions are not migrated. Home Assistant reports that they
-need to be replaced. Until they are removed, adding another OCEA account is
-blocked to avoid creating an ambiguous duplicate.
+Back up Home Assistant before upgrading. Single-dwelling entries using schema
+versions 1 or 2 are migrated to an account and a dwelling subentry without
+requiring network access. The resident identity is established after successful
+authentication. Existing leak entities and meter devices retain their identities
+and customizations. An older private history cache, when present, is copied to
+the dwelling cache. Until the resident identity is established, reauthentication
+requires the existing email and a dwelling listed on the account.
 
-1. Make a Home Assistant backup and note custom entity names, automations,
-   dashboards and Energy dashboard sources that use OCEA.
-2. In Settings → Devices & Services, remove the incompatible OCEA entry.
-3. Add OCEA Smart Building again and select a dwelling; add other dwellings
-   through the account entry.
-4. Review and update entity references, customizations and dashboard sources.
+Consumption from OCEA is historical data, not a real-time measurement. The
+former consumption sensors are intentionally not recreated; their registry
+entries may remain unavailable. Review dashboards, automations and Energy
+sources that referenced them. The integration does not explicitly delete their
+Recorder history, but retention is governed by Home Assistant and old sensor
+statistics are not merged into the new external statistics.
 
-Removing the old entry removes its registered devices and entities and may
-remove private history caches; their customizations and entity IDs are not
-guaranteed to survive. No Recorder data or statistics are explicitly deleted
-by the integration, but old sensor statistics are not merged into the new
-external statistics. Former consumption sensors are not recreated. Account
-entries are never automatically merged.
+Entries belonging to the same resident are not automatically merged. If more
+than one old entry resolves to the same account, the additional entry cannot
+finish setup; its configuration and history are retained for review. Do not
+remove it before backing up and reviewing its customizations and references.
+Unfinished development transitions remain unsupported.
 
 ## Energy dashboard
 

@@ -21,7 +21,6 @@ CONF_KNOWN_LOCAL_IDS = "known_local_ids"
 LEGACY_TRANSITION_KEY = "identity_migration"
 SUBENTRY_TYPE_DWELLING = "dwelling"
 CETC_FLUID = "Cetc"
-MAX_CONCURRENT_API_REQUESTS = 3
 
 
 # Sentinel used to avoid exposing the stored password in config flow forms
