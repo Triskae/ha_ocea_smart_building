@@ -34,6 +34,7 @@ from custom_components.ocea_smart_building.system_health import (
     async_register,
     system_health_info,
 )
+from tests.dwelling_helpers import dwelling_details
 
 
 def test_system_health_info_labels_are_translated() -> None:
@@ -300,6 +301,7 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
         ),
     ):
         client.return_value.get_resident.return_value = OCEAResident(name="", dwellings=(), resident_id="resident-id")
+        client.return_value.get_dwelling_details.side_effect = dwelling_details
         client.return_value.get_pds.return_value = [
             OCEAPdsData.from_api({"id": "pds-1", "fluide": "EauFroide"})
         ]

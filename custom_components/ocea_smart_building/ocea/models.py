@@ -169,7 +169,7 @@ class OCEAPdsData:
     raw: Mapping[str, object] = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        _required_pds_identifier({"id": self.id}, "id")
+        object.__setattr__(self, "id", _required_pds_identifier({"id": self.id}, "id"))
 
     @classmethod
     def from_api(cls, data: OCEAPdsResponse) -> OCEAPdsData:
@@ -189,7 +189,9 @@ class OCEADeviceData:
     raw: Mapping[str, object] = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        _required_pds_identifier({"pdsId": self.pds_id}, "pdsId")
+        object.__setattr__(
+            self, "pds_id", _required_pds_identifier({"pdsId": self.pds_id}, "pdsId")
+        )
 
     @classmethod
     def from_api(cls, data: OCEADeviceResponse) -> OCEADeviceData:
@@ -462,7 +464,10 @@ class OCEADwellingReference:
     occupations: tuple[OCEAOccupation, ...]
 
     def __post_init__(self) -> None:
-        _required_identifier({"id": self.local_id}, "id", "dwelling identifier")
+        object.__setattr__(
+            self, "local_id",
+            _required_identifier({"id": self.local_id}, "id", "dwelling identifier"),
+        )
 
     def status(self, now: datetime) -> OccupationStatus:
         """Only report a status if all its occupations agree."""
@@ -480,9 +485,12 @@ class OCEAResident:
 
     def __post_init__(self) -> None:
         try:
-            _required_identifier({"id": self.resident_id}, "id", "resident identifier")
+            resident_id = _required_identifier(
+                {"id": self.resident_id}, "id", "resident identifier"
+            )
         except OCEAApiError as err:
             raise OCEAResidentIdentityError(str(err)) from err
+        object.__setattr__(self, "resident_id", resident_id)
 
     def require_resident_id(self) -> str:
         """Return a required resident identifier, preserving existing UUID v4 identities."""
@@ -536,6 +544,17 @@ class OCEAAddress:
     city: str | None = None
     country: str | None = None
 
+    @property
+    def display_name(self) -> str:
+        """Format the available address components without inventing an address."""
+        def clean(value: str | None) -> str:
+            return " ".join(value.split()) if value else ""
+
+        locality = " ".join(filter(None, (clean(self.postal_code), clean(self.city))))
+        return ", ".join(filter(None, (
+            clean(self.street_number), clean(self.complement), locality, clean(self.country)
+        )))
+
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAAddress:
         """Validate and retain the available address components."""
@@ -562,7 +581,10 @@ class OCEADwellingDetails:
     address: OCEAAddress
 
     def __post_init__(self) -> None:
-        _required_identifier({"id": self.local_id}, "id", "dwelling identifier")
+        object.__setattr__(
+            self, "local_id",
+            _required_identifier({"id": self.local_id}, "id", "dwelling identifier"),
+        )
         if not isinstance(self.address, OCEAAddress):
             raise OCEAApiError("Invalid dwelling address")
 
@@ -580,6 +602,51 @@ class OCEADwellingDetails:
             local_id=local_id,
             address=OCEAAddress.from_api(cast(dict[str, object], address)),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class Dwelling:
+    """A dwelling identified by its OCEA local ID, merged from all endpoints.
+
+    Only attributes present in observed or documented OCEA responses are kept;
+    building, floor or lot details are not returned by the known endpoints.
+    """
+
+    local_id: str
+    address: OCEAAddress
+    occupations: tuple[OCEAOccupation, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "local_id",
+            _required_identifier({"id": self.local_id}, "id", "dwelling identifier"),
+        )
+        if not isinstance(self.address, OCEAAddress):
+            raise OCEAApiError("Invalid dwelling address")
+
+    @classmethod
+    def from_sources(
+        cls, reference: OCEADwellingReference, details: OCEADwellingDetails
+    ) -> Dwelling:
+        """Merge the resident reference with the dwelling details."""
+        if reference.local_id != details.local_id:
+            raise OCEAApiError("Dwelling identifier does not match reference")
+        return cls(reference.local_id, details.address, reference.occupations)
+
+    @classmethod
+    def from_details(cls, details: OCEADwellingDetails) -> Dwelling:
+        """Build a dwelling when no resident occupations are known."""
+        return cls(details.local_id, details.address)
+
+    @property
+    def display_name(self) -> str:
+        """Return the address-based name, or an empty string if none is available."""
+        return self.address.display_name
+
+    def status(self, now: datetime) -> OccupationStatus:
+        """Only report a status if all its occupations agree."""
+        statuses = {occupation.status(now) for occupation in self.occupations}
+        return statuses.pop() if len(statuses) == 1 else OccupationStatus.UNKNOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -612,19 +679,19 @@ def _optional_string(data: Mapping[str, object], key: str) -> str | None:
 def _optional_identifier(
     data: Mapping[str, object], key: str, description: str
 ) -> str | None:
-    """Validate an optional identifier without changing its value."""
+    """Validate and trim an optional opaque identifier."""
     value = data.get(key)
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
         raise OCEAApiError(f"Invalid {description}")
-    return value
+    return value.strip()
 
 
 def _required_identifier(
     data: Mapping[str, object], key: str, description: str
 ) -> str:
-    """Require a nonempty string identifier without changing its value."""
+    """Require a nonempty opaque identifier."""
     value = _optional_identifier(data, key, description)
     if value is None:
         raise OCEAApiError(f"Missing {description}")
@@ -655,7 +722,9 @@ class OCEAPds:
     fce: float | None = None
 
     def __post_init__(self) -> None:
-        _required_identifier({"id": self.id}, "id", "PDS identifier")
+        object.__setattr__(
+            self, "id", _required_identifier({"id": self.id}, "id", "PDS identifier")
+        )
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAPds:

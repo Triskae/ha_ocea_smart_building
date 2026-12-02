@@ -23,6 +23,12 @@ complete dwelling records. The separate dwelling response must contain its
 matching identifier and a non-null address object; address components may
 still be absent or null.
 
+The integration merges both responses into a `Dwelling` model keyed by its
+`local_id`, holding the address and occupations. No building, floor, door,
+staircase or lot field is documented or observed, so none is modelled; its
+`display_name` is therefore the address name, with a translated fallback
+applied by Home Assistant when the address yields no text.
+
 ## Identifiers
 
 | API location | Meaning | Evidence and integration use |
@@ -39,7 +45,7 @@ still be absent or null.
 
 Observed examples and the reported convention do not establish an exhaustive
 server contract. Identifiers accept opaque strings and UUIDs of other versions
-without conversion. The resident identifier is required; UUID v4 normalization
+after trimming surrounding whitespace, without changing their case. The resident identifier is required; UUID v4 normalization
 is retained only to preserve existing account identities. Home Assistant `entry_id`,
 `subentry_id`, entity IDs and device IDs are separate internal identifiers.
 Private history storage keys are hashes of dwelling IDs, not OCEA resource IDs.

@@ -92,8 +92,29 @@ models at the client boundary. JSON request and response contracts also live
 in `ocea/models.py`; known fields used by the coordinator are validated and
 converted to model attributes at the client boundary. Additional fields are
 retained in the models' raw data, which must never be logged. The models do
-not represent a complete server schema. Address formatting belongs to the
-config flow.
+not represent a complete server schema. The address model formats its available
+components for display; the config flow supplies a translated fallback when the
+address is empty.
+
+A dwelling is represented by the immutable `Dwelling` model in `ocea/models.py`,
+identified by its required `local_id` (any nonempty OCEA string) and holding its
+required, non-null `address` and the resident's occupations when known. It is
+built from the resident's dwelling reference (occupations) and the dwelling
+details (address, with `local.id` checked against the requested ID).
+`Address.display_name` is the single formatter of address components;
+`Dwelling.display_name` delegates to it. No building, floor, door, staircase or
+lot field is documented or observed, so none is modelled or shown. When the name
+is empty, only the Home Assistant layer supplies a translated fallback; the
+`local_id` is never used as a visible name.
+
+Three collections are kept distinct. The dwellings known to the API are
+`dict[str, Dwelling]` keyed by `local_id`: the config flow builds it from the
+accessible dwellings to offer choices, and the account runtime's
+`known_dwellings` is filled by each dwelling coordinator on discovery. Configured
+dwellings are the account's subentries, keyed by `subentry_id`. Each
+`OCEADwellingRuntime` (also keyed by `subentry_id`) owns only the coordinator and
+history manager; its `dwelling` property returns the model from the shared
+collection by `local_id`, so business data is never copied into the runtime.
 
 For dated consumption items, the client distinguishes generic, water and RFC
 responses using `type`; only the water variant declares `fuiteEstimee`.

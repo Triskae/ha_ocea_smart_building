@@ -72,6 +72,7 @@ from custom_components.ocea_smart_building.ocea.models import (
     OCEAPdsData,
     OCEAResident,
 )
+from tests.dwelling_helpers import dwelling_details
 
 _RESIDENT = OCEAResident(name="", dwellings=(), resident_id="resident-id")
 
@@ -199,7 +200,8 @@ async def test_migrate_single_dwelling_and_resume(
     )
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
-              **{"return_value.get_resident.return_value": _RESIDENT}),
+              **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
@@ -257,7 +259,8 @@ async def test_migrated_identity_does_not_replace_an_existing_account(
     migrated.add_to_hass(hass)
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
-              **{"return_value.get_resident.return_value": _RESIDENT}),
+              **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         pytest.raises(ConfigEntryError, match="already belongs"),
     ):
         await async_setup_entry(hass, migrated)
@@ -390,6 +393,7 @@ async def test_setup_does_not_create_entities_when_pds_identity_is_invalid(
         patch.object(hass.config_entries, "async_forward_entry_setups") as forward,
     ):
         client.return_value.get_resident.return_value = _RESIDENT
+        client.return_value.get_dwelling_details.side_effect = dwelling_details
         client.return_value.get_pds.side_effect = lambda _: [
             OCEAPdsData.from_api({"fluide": "EauFroide"})
         ]
@@ -418,7 +422,8 @@ async def test_setup_hydrates_only_missing_dwelling_identity(
     entry.add_to_hass(hass)
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
-              **{"return_value.get_resident.return_value": _RESIDENT}),
+              **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
         patch.object(hass.config_entries, "async_forward_entry_setups"),
@@ -438,7 +443,8 @@ async def test_removing_unloaded_dwelling_removes_private_cache(
     )
 
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}),
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         patch(
             "custom_components.ocea_smart_building.OCEADataUpdateCoordinator",
             autospec=True,
@@ -484,7 +490,8 @@ async def test_setup_reconciles_removal_before_entry_first_load(hass: HomeAssist
     await removed.async_save({"meters": {"removed": {}}})
     await remaining.async_save({"meters": {"remaining": {}}})
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}),
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         patch(
             "custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True
         ) as coordinator,
@@ -561,7 +568,8 @@ async def test_one_dwelling_refresh_failure_does_not_block_other(
     entry.add_to_hass(hass)
 
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}),
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         patch(
             "custom_components.ocea_smart_building.OCEADataUpdateCoordinator",
             autospec=True,
@@ -587,7 +595,8 @@ async def test_all_dwellings_unavailable_retries_setup(hass: HomeAssistant) -> N
     entry.add_to_hass(hass)
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
-              **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+              **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client,
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True)
         as coordinator,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True)
@@ -624,6 +633,7 @@ async def test_failed_dwelling_recovers_and_creates_entities(
     entry.add_to_hass(hass)
     failures = {"local-a": failures_before_success}
     client = AsyncMock()
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_resident.return_value = _RESIDENT
 
     async def get_pds(local_id: str):
@@ -705,6 +715,7 @@ async def test_parent_remains_loaded_when_last_dwelling_is_removed(
     entry = _account_entry()
     entry.add_to_hass(hass)
     client = AsyncMock()
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_resident.return_value = _RESIDENT
     client.get_pds.return_value = []
     client.get_appareils.return_value = []
@@ -801,7 +812,8 @@ async def test_migrating_legacy_entry_preserves_recorder_data(
         hass.states.async_remove(old.entity_id)
 
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         client.return_value.get_resident.return_value = OCEAResident(
@@ -892,7 +904,8 @@ async def test_unload_cancels_history_task(hass: HomeAssistant) -> None:
             cancelled.set()
             raise
 
-    with patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client:
+    with patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client:
         client.return_value.get_resident.side_effect = blocked_resident
         client.return_value.get_pds.return_value = []
         client.return_value.get_appareils.return_value = []
@@ -937,7 +950,8 @@ async def test_meter_availability_and_logging_transitions(
         return response
 
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
         caplog.at_level(logging.INFO, logger="custom_components.ocea_smart_building.coordinator"),
     ):
@@ -1020,7 +1034,8 @@ async def test_auth_failure_during_setup_or_update_starts_reauth(
     entry = _account_entry()
     entry.add_to_hass(hass)
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         api = client.return_value
@@ -1055,7 +1070,8 @@ async def test_setup_keeps_only_water_leak_entities(
     entry = _account_entry()
     entry.add_to_hass(hass)
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         client.return_value.get_pds.return_value = [
@@ -1143,7 +1159,8 @@ async def test_setup_stores_coordinator_in_entry_runtime_data(
     entry.add_to_hass(hass)
 
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}),
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}),
         patch(
             "custom_components.ocea_smart_building.OCEADataUpdateCoordinator"
         ) as coordinator_class,
@@ -1201,7 +1218,8 @@ async def test_setup_closes_client_when_first_refresh_fails(
     entry.add_to_hass(hass)
 
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client_class,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client_class,
         patch(
             "custom_components.ocea_smart_building.OCEADataUpdateCoordinator"
         ) as coordinator_class,
@@ -1222,7 +1240,8 @@ async def test_setup_detaches_session_when_cancelled(hass: HomeAssistant) -> Non
     entry = _account_entry(local_id="local-123")
     entry.add_to_hass(hass)
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client_class,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client_class,
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True) as coordinator_class,
     ):
         coordinator_class.return_value.async_config_entry_first_refresh.side_effect = asyncio.CancelledError
@@ -1239,7 +1258,8 @@ async def test_setup_detaches_session_when_platform_setup_fails(
     entry = _account_entry(local_id="local-123")
     entry.add_to_hass(hass)
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client_class,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client_class,
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True),
         patch.object(
             hass.config_entries,
@@ -1259,7 +1279,8 @@ async def test_session_is_detached_after_entry_unload(hass: HomeAssistant) -> No
     entry = _account_entry(local_id="local-123")
     entry.add_to_hass(hass)
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client_class,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client_class,
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
         patch.object(hass.config_entries, "async_forward_entry_setups", new_callable=AsyncMock),
@@ -1281,7 +1302,8 @@ async def test_unload_removes_sensor_update_listener(hass: HomeAssistant) -> Non
     entry = _account_entry(local_id="local-123")
     entry.add_to_hass(hass)
     with (
-        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT}) as client,
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True, **{"return_value.get_resident.return_value": _RESIDENT,
+              "return_value.get_dwelling_details.side_effect": dwelling_details}) as client,
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         client.return_value.get_pds.return_value = [

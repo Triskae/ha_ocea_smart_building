@@ -35,7 +35,13 @@ from .coordinator import (
     OCEADwellingRuntime,
 )
 from .history import OCEAHistoryManager, history_storage_key, history_store
-from .ocea import OCEAApiClient, OCEAApiError, OCEAAuthError, OCEAResidentIdentityError
+from .ocea import (
+    Dwelling,
+    OCEAApiClient,
+    OCEAApiError,
+    OCEAAuthError,
+    OCEAResidentIdentityError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -252,6 +258,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         session.detach()
         raise
     dwellings: dict[str, OCEADwellingRuntime] = {}
+    known_dwellings: dict[str, Dwelling] = {}
     try:
         for subentry in entry.subentries.values():
             local_id = subentry.data.get(CONF_LOCAL_ID)
@@ -295,7 +302,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         initialized = 0
         for subentry_id, subentry in entry.subentries.items():
             local_id = subentry.data[CONF_LOCAL_ID]
-            coordinator = OCEADataUpdateCoordinator(hass, client, entry, local_id)
+            coordinator = OCEADataUpdateCoordinator(
+                hass, client, entry, local_id, known_dwellings
+            )
             try:
                 await coordinator.async_config_entry_first_refresh()
             except ConfigEntryNotReady:
@@ -318,7 +327,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
 
         if dwellings and not initialized:
             raise ConfigEntryNotReady("No OCEA dwelling could be initialized")
-        entry.runtime_data = OCEAAccountRuntime(session, client, dwellings)
+        entry.runtime_data = OCEAAccountRuntime(session, client, dwellings, known_dwellings)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         for dwelling in dwellings.values():
             dwelling.history.async_start()

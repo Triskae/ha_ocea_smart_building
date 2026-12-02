@@ -68,6 +68,7 @@ from custom_components.ocea_smart_building.ocea.models import (
     OCEADeviceData,
     OCEAPdsData,
 )
+from tests.dwelling_helpers import dwelling_details
 
 
 @pytest.fixture(autouse=True)
@@ -2009,6 +2010,7 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
 ) -> None:
     """Reinstalling one dwelling retains its statistics and leaves another intact."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_resident.return_value = OCEAResident.from_api({
         "resident": {"id": "resident-id"},
         "occupations": [

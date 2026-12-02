@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -20,7 +20,7 @@ from .const import (
     DOMAIN,
     PDS_FLUID_METADATA,
 )
-from .ocea import OCEAApiClient, OCEAApiError, OCEAAuthError, OCEAMeter
+from .ocea import Dwelling, OCEAApiClient, OCEAApiError, OCEAAuthError, OCEAMeter
 from .ocea.const import OCEA_TIME_ZONE
 from .ocea.models import (
     OCEAConsumptionDataItem,
@@ -185,6 +185,7 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         client: OCEAApiClient,
         config_entry: OCEAConfigEntry,
         local_id: str,
+        known_dwellings: dict[str, Dwelling] | None = None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -196,13 +197,30 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         )
         self.client = client
         self.local_id = local_id
+        # Shared account-level collection, keyed by OCEA local ID.
+        self.known_dwellings = {} if known_dwellings is None else known_dwellings
         self._meters: dict[str, OCEAMeter] = {}
         self._meters_discovered = False
         self._unavailable_meters: set[str] = set()
 
+    @property
+    def dwelling(self) -> Dwelling:
+        """Return the business model of this coordinator's dwelling."""
+        try:
+            return self.known_dwellings[self.local_id]
+        except KeyError:
+            raise OCEAApiError("OCEA dwelling has not been discovered") from None
+
+    async def _discover_dwelling(self) -> None:
+        """Load the validated dwelling model once into the shared collection."""
+        if self.local_id not in self.known_dwellings:
+            details = await self.client.get_dwelling_details(self.local_id)
+            self.known_dwellings[self.local_id] = Dwelling.from_details(details)
+
     async def _async_setup(self) -> None:
         """Discover supported dwelling meters once, before the first refresh."""
         try:
+            await self._discover_dwelling()
             self._meters = await self._discover_meters()
             self._meters_discovered = True
         except Exception as err:
@@ -213,6 +231,7 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         _LOGGER.debug("OCEA coordinator: starting data fetch")
         try:
             if not self._meters_discovered:
+                await self._discover_dwelling()
                 self._meters = await self._discover_meters()
                 self._meters_discovered = True
             raw_data = await self.client.get_consumptions(self.local_id)
@@ -299,6 +318,11 @@ class OCEADwellingRuntime:
     coordinator: OCEADataUpdateCoordinator
     history: OCEAHistoryManager
 
+    @property
+    def dwelling(self) -> Dwelling:
+        """Return the business model; the runtime does not copy its data."""
+        return self.coordinator.dwelling
+
 
 @dataclass(slots=True)
 class OCEAAccountRuntime:
@@ -307,6 +331,8 @@ class OCEAAccountRuntime:
     session: ClientSession
     client: OCEAApiClient
     dwellings: dict[str, OCEADwellingRuntime]
+    # Dwellings resolved from the API, keyed by local_id; runtimes are keyed by subentry_id.
+    known_dwellings: dict[str, Dwelling] = field(default_factory=dict)
 
 
 OCEAConfigEntry = ConfigEntry[OCEAAccountRuntime]

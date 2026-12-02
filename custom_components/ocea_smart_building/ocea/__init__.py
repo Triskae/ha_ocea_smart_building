@@ -3,6 +3,7 @@
 from .client import OCEAApiClient
 from .exceptions import OCEAApiError, OCEAAuthError, OCEAResidentIdentityError
 from .models import (
+    Dwelling,
     OccupationStatus,
     OCEAAddress,
     OCEADwellingDetails,
@@ -13,6 +14,7 @@ from .models import (
 )
 
 __all__ = [
+    "Dwelling",
     "OCEAAddress",
     "OCEAApiClient",
     "OCEAApiError",

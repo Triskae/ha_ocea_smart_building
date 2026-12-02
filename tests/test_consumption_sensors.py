@@ -20,12 +20,15 @@ from custom_components.ocea_smart_building.const import CONF_LOCAL_ID, DOMAIN
 from custom_components.ocea_smart_building.coordinator import (
     OCEAData,
     OCEADataUpdateCoordinator,
+    OCEADwellingRuntime,
     OCEAMeterReading,
     _as_update_error,
     _build_meter_data,
     _current_month_payload,
 )
 from custom_components.ocea_smart_building.ocea import (
+    Dwelling,
+    OCEAAddress,
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
@@ -41,6 +44,7 @@ from custom_components.ocea_smart_building.sensor import (
     SENSOR_TYPES,
     OCEAMeterSensor,
 )
+from tests.dwelling_helpers import dwelling_details
 
 
 def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator:
@@ -127,6 +131,7 @@ async def test_coordinator_uses_ocea_timezone(
 ) -> None:
     """Test current-month boundaries follow OCEA's Paris calendar."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-cold-1", "fluide": "EauFroide"}),
@@ -153,6 +158,7 @@ async def test_coordinator_uses_ocea_timezone(
 async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     """Use the explicitly configured dwelling instead of reading it from the entry."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-cold-1", "fluide": "EauFroide"}),
@@ -182,6 +188,7 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
 async def test_coordinator_normalizes_cetc_consumption(hass: HomeAssistant) -> None:
     """Test the Cetc API code is normalized for the heating sensor."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "12,34"}),
         OCEADashboardData.from_api({"fluide": "EauChaude", "valeur": "5,67"}),
@@ -222,6 +229,7 @@ async def test_coordinator_keeps_consumption_separate_per_pds(
 ) -> None:
     """Test two points of the same fluid produce independent meter data."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "1,14"}),
     ]
@@ -256,6 +264,7 @@ async def test_coordinator_ignores_metadata_for_unsupported_points(
 ) -> None:
     """Unselected PDS and devices do not fail validation of supported meters."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "water", "fluide": "EauFroide"}),
@@ -463,6 +472,7 @@ async def test_coordinator_isolates_malformed_meter_response(
 ) -> None:
     """Test malformed meter data does not discard other meter readings or totals."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "1,14"}),
     ]
@@ -490,6 +500,7 @@ async def test_coordinator_discovers_meters_only_once(
 ) -> None:
     """Test PDS metadata is cached while values continue to refresh."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-cold-1", "fluide": "EauFroide"}),
@@ -518,6 +529,7 @@ async def test_coordinator_keeps_other_meters_when_one_fails(
 ) -> None:
     """Test one PDS failure does not discard other meter data or totals."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "1,14"}),
     ]
@@ -546,6 +558,7 @@ async def test_coordinator_does_not_log_meter_details(
 ) -> None:
     """Test coordinator logs do not contain PDS or serial identifiers."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-secret", "fluide": "EauFroide"}),
@@ -608,8 +621,34 @@ async def test_coordinator_setup_maps_auth_error_to_reauth(
 ) -> None:
     """Test a rejected discovery requests reauthentication."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_pds.side_effect = OCEAAuthError("rejected")
     coordinator = _coordinator(hass, client)
 
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_setup()
+
+
+async def test_coordinator_resolves_its_dwelling_by_local_id(hass: HomeAssistant) -> None:
+    """The coordinator fills and reads the shared collection keyed by local ID."""
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
+    client.get_pds.return_value = []
+    client.get_appareils.return_value = []
+    client.get_consumptions.return_value = []
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
+    entry.add_to_hass(hass)
+    other = Dwelling("known-only", OCEAAddress())
+    known = {"known-only": other}
+    coordinator = OCEADataUpdateCoordinator(hass, client, entry, "local-123", known)
+
+    with pytest.raises(OCEAApiError):
+        _ = coordinator.dwelling
+    await coordinator._async_setup()
+    await coordinator._async_update_data()
+
+    assert coordinator.dwelling is known["local-123"]
+    assert known["known-only"] is other
+    client.get_dwelling_details.assert_awaited_once_with("local-123")
+    runtime = OCEADwellingRuntime("sub", "local-123", coordinator, Mock())
+    assert runtime.dwelling is known["local-123"]

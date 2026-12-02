@@ -17,6 +17,7 @@ from custom_components.ocea_smart_building.ocea import (
     OCEAResidentIdentityError,
 )
 from custom_components.ocea_smart_building.ocea.models import (
+    Dwelling,
     OccupationStatus,
     OCEAAddress,
     OCEAConsumptionSeries,
@@ -368,9 +369,9 @@ def test_unused_resource_identifiers_do_not_reject_usable_data() -> None:
         ("11111111-1111-1111-8111-111111111111", "11111111-1111-1111-8111-111111111111"),
         ("77777777-7777-7777-8777-777777777777", "77777777-7777-7777-8777-777777777777"),
         ("opaque-id", "opaque-id"),
-        ("  opaque-id  ", "  opaque-id  "),
+        ("  opaque-id  ", "opaque-id"),
         ("  AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA  ",
-         "  AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA  "),
+         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
         ("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
     ],
 )
@@ -435,6 +436,88 @@ def test_non_uuid_business_identifiers_are_accepted() -> None:
     assert resident.require_resident_id() == "resident-opaque"
     assert resident.dwellings[0].local_id == details.local_id == "dwelling-opaque"
     assert pds.as_meter(device).identifier == device.pds_id == "ID-796"
+
+
+def test_business_identifiers_are_trimmed_consistently() -> None:
+    resident = OCEAResident.from_api({
+        "resident": {"id": " Resident-X "},
+        "occupations": [{"logementId": " Dwelling-X "}],
+    })
+    details = OCEADwellingDetails.from_api({
+        "local": {"id": " Dwelling-X ", "adresse": {}}
+    })
+    pds = OCEAPdsData.from_api({"id": " PDS-X "})
+    device = OCEADeviceData.from_api({"pdsId": " PDS-X "})
+    assert resident.require_resident_id() == "Resident-X"
+    assert resident.dwellings[0].local_id == details.local_id == "Dwelling-X"
+    assert pds.as_meter(device).identifier == "PDS-X"
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        (OCEAAddress(), ""),
+        (OCEAAddress(city="  Paris  "), "Paris"),
+        (OCEAAddress(postal_code=" 75000 ", city=" Paris "), "75000 Paris"),
+        (
+            OCEAAddress(
+                street_number=" 12  rue Exemple ", complement=" Bâtiment A ",
+                postal_code="75000", city="Paris", country="France",
+            ),
+            "12 rue Exemple, Bâtiment A, 75000 Paris, France",
+        ),
+        (OCEAAddress(street_number=" ", complement="", country=" France "), "France"),
+    ],
+)
+def test_address_display_name(address: OCEAAddress, expected: str) -> None:
+    assert address.display_name == expected
+
+
+def test_dwelling_merges_reference_and_details() -> None:
+    occupation = OCEAOccupation.from_api({"dateDebut": "2020-01-01T00:00:00Z", "dateFin": None})
+    dwelling = Dwelling.from_sources(
+        OCEADwellingReference("local", (occupation,)),
+        OCEADwellingDetails("local", OCEAAddress(street_number="12 rue Exemple", city="Paris")),
+    )
+    assert dwelling == Dwelling("local", OCEAAddress(street_number="12 rue Exemple", city="Paris"), (occupation,))
+    assert dwelling.display_name == "12 rue Exemple, Paris"
+    assert Dwelling("local", OCEAAddress()).display_name == ""
+
+
+def test_dwelling_rejects_mismatch_and_invalid_values() -> None:
+    with pytest.raises(OCEAApiError):
+        Dwelling.from_sources(
+            OCEADwellingReference("a", ()), OCEADwellingDetails("b", OCEAAddress())
+        )
+    with pytest.raises(OCEAApiError):
+        Dwelling(" ", OCEAAddress())
+    with pytest.raises(OCEAApiError):
+        Dwelling("local", None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("local_id", ["", "  ", None, 12])
+def test_dwelling_requires_a_valid_identifier(local_id: object) -> None:
+    with pytest.raises(OCEAApiError):
+        Dwelling(local_id, OCEAAddress())  # type: ignore[arg-type]
+
+
+def test_dwelling_accepts_any_nonempty_identifier_format() -> None:
+    assert Dwelling(" not-a-uuid ", OCEAAddress()).local_id == "not-a-uuid"
+
+
+def test_dwellings_with_same_address_stay_distinct_in_local_id_map() -> None:
+    address = OCEAAddress(street_number="12 rue Exemple", postal_code="75000", city="Paris")
+    first, second = Dwelling("first", address), Dwelling("second", address)
+    known = {dwelling.local_id: dwelling for dwelling in (first, second)}
+
+    assert first.display_name == second.display_name == "12 rue Exemple, 75000 Paris"
+    assert known["second"] is second
+    assert len(known) == 2
+
+
+def test_dwelling_from_details_has_no_occupations() -> None:
+    dwelling = Dwelling.from_details(OCEADwellingDetails("local", OCEAAddress(city="Paris")))
+    assert dwelling == Dwelling("local", OCEAAddress(city="Paris"), ())
 
 
 def test_invalid_technical_identifier_is_not_silently_discarded() -> None:
