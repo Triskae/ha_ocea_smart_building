@@ -510,6 +510,15 @@ components:
               minLength: 1
               pattern: '\S'
               description: Dwelling identifier; UUID v4 is reported, but not guaranteed.
+            batiment:
+              type: [string, 'null']
+              description: Building designation; a string appears in the supplied observation.
+            etage:
+              type: [string, 'null']
+              description: Floor designation; a string appears in the supplied observation.
+            numeroPorte:
+              type: [string, 'null']
+              description: Door number; a string appears in the supplied observation.
             adresse:
               type: object
               nullable: false

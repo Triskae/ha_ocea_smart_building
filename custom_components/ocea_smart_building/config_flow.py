@@ -113,7 +113,12 @@ async def _dwelling_choices(
     for index, dwelling in enumerate(known.values(), 1):
         status = dwelling.status(now).value
         status_label = translations.get(f"{prefix}.{status}")
-        title = dwelling.display_name or no_address
+        title = dwelling.format_display_name(
+            building_label=translations.get(f"{prefix}.building", "Building"),
+            floor_label=translations.get(f"{prefix}.floor", "Floor"),
+            door_label=translations.get(f"{prefix}.door", "Door"),
+            no_address=no_address,
+        )
         label = f"{index}. {title}"
         if status_label:
             label = f"{label} — {status_label}"

@@ -570,6 +570,9 @@ class OCEADwellingDetails:
 
     id: str
     address: OCEAAddress
+    building: str | None = None
+    floor: str | None = None
+    door_number: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -581,7 +584,7 @@ class OCEADwellingDetails:
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEADwellingDetails:
-        """Parse the available address from dwelling details."""
+        """Parse the available address and location from dwelling details."""
         local = data.get("local")
         if not isinstance(local, dict):
             raise OCEAApiError("Invalid dwelling details")
@@ -589,23 +592,26 @@ class OCEADwellingDetails:
         address = local.get("adresse")
         if not isinstance(address, dict):
             raise OCEAApiError("Invalid dwelling address")
+        local = cast(dict[str, object], local)
         return cls(
             id=local_id,
             address=OCEAAddress.from_api(cast(dict[str, object], address)),
+            building=_optional_string(local, "batiment", context="dwelling"),
+            floor=_optional_string(local, "etage", context="dwelling"),
+            door_number=_optional_string(local, "numeroPorte", context="dwelling"),
         )
 
 
 @dataclass(frozen=True, slots=True)
 class OCEADwelling:
-    """A dwelling identified by its OCEA local ID, merged from all endpoints.
-
-    Only attributes present in observed or documented OCEA responses are kept;
-    building, floor or lot details are not returned by the known endpoints.
-    """
+    """A dwelling identified by its OCEA local ID, merged from all endpoints."""
 
     id: str
     address: OCEAAddress
     occupations: tuple[OCEAOccupation, ...]
+    building: str | None = None
+    floor: str | None = None
+    door_number: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -622,12 +628,41 @@ class OCEADwelling:
         """Merge the resident reference with the dwelling details."""
         if reference.id != details.id:
             raise OCEAApiError("Dwelling identifier does not match reference")
-        return cls(reference.id, details.address, reference.occupations)
+        return cls(
+            reference.id,
+            details.address,
+            reference.occupations,
+            details.building,
+            details.floor,
+            details.door_number,
+        )
 
     @property
     def display_name(self) -> str:
-        """Return the address-based name, or an empty string if none is available."""
-        return self.address.display_name
+        """Return the dwelling name with default English location labels."""
+        return self.format_display_name()
+
+    def format_display_name(
+        self,
+        *,
+        building_label: str = "Building",
+        floor_label: str = "Floor",
+        door_label: str = "Door",
+        no_address: str = "",
+    ) -> str:
+        """Format the address and available location designations."""
+        address = self.address.display_name or no_address
+        parts = [
+            f"{label} {cleaned}"
+            for label, value in (
+                (building_label, self.building),
+                (floor_label, self.floor),
+                (door_label, self.door_number),
+            )
+            if value and (cleaned := " ".join(value.split()))
+        ]
+        location = ", ".join(parts)
+        return " — ".join(part for part in (address, location) if part)
 
     def status(self, now: datetime) -> OccupationStatus:
         """Only report a status if all its occupations agree."""
@@ -655,10 +690,12 @@ class OCEADwellingFluids:
         return cls(fluids=tuple(result))
 
 
-def _optional_string(data: Mapping[str, object], key: str) -> str | None:
+def _optional_string(
+    data: Mapping[str, object], key: str, *, context: str = "meter"
+) -> str | None:
     value = data.get(key)
     if value is not None and not isinstance(value, str):
-        raise OCEAApiError(f"Invalid meter field: {key}")
+        raise OCEAApiError(f"Invalid {context} field: {key}")
     return value
 
 

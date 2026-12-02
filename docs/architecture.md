@@ -100,12 +100,12 @@ A dwelling is represented by the immutable `OCEADwelling` model in `ocea/models.
 identified by its required `id` (the OCEA `local_id`, any nonempty string) and holding its
 required, non-null `address` and the resident's occupations when known. It is
 built from the resident's dwelling reference (occupations) and the dwelling
-details (address, with `local.id` checked against the requested ID).
-`OCEAAddress.display_name` is the single formatter of address components;
-`OCEADwelling.display_name` delegates to it. No building, floor, door, staircase or
-lot field is documented or observed, so none is modelled or shown. When the name
-is empty, only the Home Assistant layer supplies a translated fallback; the
-`local_id` is never used as a visible name.
+details (address and optional building, floor and door designations, with `local.id`
+checked against the requested ID).
+`OCEAAddress.display_name` formats the address; `OCEADwelling` formats the name
+using that address and its available building, floor and door designations. The
+config flow supplies translated labels and an address fallback. The `local_id`
+is never used as a visible name.
 
 Three collections are kept distinct. The dwellings known to the API are
 `dict[str, OCEADwelling]` keyed by `local_id`: the config flow builds it from the

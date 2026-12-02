@@ -639,9 +639,13 @@ async def test_account_models_preserve_occupations_and_runtime_identity(
     address = OCEAAddress(city="Paris")
     client = AsyncMock()
     client.get_resident.return_value = resident
-    client.get_dwelling_details.side_effect = lambda local_id: OCEADwellingDetails(
-        local_id, address
-    )
+    client.get_dwelling_details.side_effect = lambda local_id: OCEADwellingDetails.from_api({
+        "local": {
+            "id": local_id, "adresse": {"ville": address.city},
+            "batiment": "B", "etage": "02",
+            "numeroPorte": {"local-a": "A1", "local-b": "A2", "local-c": "A3"}[local_id],
+        }
+    })
     client.get_pds.return_value = []
     client.get_appareils.return_value = []
     client.get_consumptions.return_value = []
@@ -654,12 +658,20 @@ async def test_account_models_preserve_occupations_and_runtime_identity(
         assert set(account.known_dwellings) == {"local-a", "local-b", "local-c"}
         assert len(account.dwellings) == 2
         assert account.known_dwellings["local-a"] is not account.known_dwellings["local-b"]
-        assert account.known_dwellings["local-a"].display_name == "Paris"
-        assert account.known_dwellings["local-b"].display_name == "Paris"
+        assert account.known_dwellings["local-a"].display_name == (
+            "Paris — Building B, Floor 02, Door A1"
+        )
+        assert account.known_dwellings["local-b"].display_name == (
+            "Paris — Building B, Floor 02, Door A2"
+        )
         for runtime in account.dwellings.values():
             assert runtime.dwelling is account.known_dwellings[runtime.local_id]
             assert runtime.coordinator.dwelling is runtime.dwelling
             assert runtime.dwelling.occupations == (occupation,)
+            assert (runtime.dwelling.building, runtime.dwelling.floor) == ("B", "02")
+            assert runtime.dwelling.door_number == {"local-a": "A1", "local-b": "A2"}[
+                runtime.local_id
+            ]
         assert client.get_dwelling_details.await_count == 3
         await next(iter(account.dwellings.values())).coordinator.async_refresh()
         assert client.get_dwelling_details.await_count == 3

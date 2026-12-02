@@ -803,6 +803,53 @@ async def test_subentry_selects_one_of_multiple_available_dwellings(
     assert len(config_entry.subentries) == 2
 
 
+@pytest.mark.parametrize(
+    ("language", "first_title", "second_title"),
+    [
+        ("en", "Paris — Building B, Floor 2, Door A1", "Paris — Building B, Floor 2, Door A2"),
+        ("fr", "Paris — Bâtiment B, Étage 2, Porte A1", "Paris — Bâtiment B, Étage 2, Porte A2"),
+    ],
+)
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_subentry_names_distinguish_same_address(
+    hass: HomeAssistant, config_entry: MockConfigEntry,
+    language: str, first_title: str, second_title: str,
+) -> None:
+    """Translate location labels in both choices and the selected subentry title."""
+    hass.config.language = language
+    with patch(
+        "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
+    ) as client_class:
+        client = client_class.return_value
+        client.get_resident.return_value = OCEAResident.from_api({
+            "resident": {"id": RESIDENT_ID},
+            "occupations": [{"logementId": "first"}, {"logementId": "second"}],
+        })
+        client.get_dwelling_details.side_effect = _requested(
+            OCEADwellingDetails(
+                "first", OCEAAddress(city="Paris"), building="B", floor="2", door_number="A1"
+            ),
+            OCEADwellingDetails(
+                "second", OCEAAddress(city="Paris"), building="B", floor="2", door_number="A2"
+            ),
+        )
+        result = await hass.config_entries.subentries.async_init(
+            (config_entry.entry_id, SUBENTRY_TYPE_DWELLING), context={"source": SOURCE_USER}
+        )
+        assert result["type"] is FlowResultType.FORM
+        selector = next(iter(result["data_schema"].schema.values()))
+        options = selector.config["options"]
+        assert options[0]["value"] == "first"
+        assert first_title in options[0]["label"]
+        assert options[1]["value"] == "second"
+        assert second_title in options[1]["label"]
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_LOCAL_ID: "second"}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["title"] == second_title
+
+
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_subentry_all_dwellings_configured_does_not_show_empty_form(
     hass: HomeAssistant, config_entry: MockConfigEntry
@@ -1212,11 +1259,12 @@ async def test_flow_uses_email_and_password_selectors(
 
 
 @pytest.mark.parametrize(
-    ("language", "no_address"), [("en", "Address unavailable"), ("fr", "Adresse indisponible")]
+    ("language", "no_address", "floor_label"),
+    [("en", "Address unavailable", "Floor"), ("fr", "Adresse indisponible", "Étage")],
 )
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_user_selects_accessible_dwelling(
-    hass: HomeAssistant, language: str, no_address: str
+    hass: HomeAssistant, language: str, no_address: str, floor_label: str
 ) -> None:
     """Multiple accessible dwellings require a valid explicit choice."""
     hass.config.language = language
@@ -1248,7 +1296,7 @@ async def test_user_selects_accessible_dwelling(
                 street_number=" 7 ", complement=" Unit A ", postal_code="12345",
                 city="Example", country="Country",
             )),
-            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()),
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress(), floor="2"),
         )
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
@@ -1264,7 +1312,8 @@ async def test_user_selects_accessible_dwelling(
         options = selector.config["options"]
         assert [option["value"] for option in options] == ["first", "second"]
         assert "7, Unit A, 12345 Example, Country" in options[0]["label"]
-        assert no_address in options[1]["label"]
+        expected_title = f"{no_address} — {floor_label} 2"
+        assert expected_title in options[1]["label"]
         assert options[0]["label"] != options[1]["label"]
         with pytest.raises(vol.Invalid):
             schema({CONF_LOCAL_ID: "forbidden"})
@@ -1278,6 +1327,7 @@ async def test_user_selects_accessible_dwelling(
         assert result["type"] is FlowResultType.CREATE_ENTRY
         subentry = next(iter(result["result"].subentries.values()))
         assert subentry.data[CONF_LOCAL_ID] == "second"
+        assert subentry.title == expected_title
         await hass.async_block_till_done()
         assert client.check_dwelling_access.await_count == 3
 
@@ -1610,7 +1660,7 @@ def test_dwelling_translations_are_complete(filename: str) -> None:
         "unknown",
     } <= set(translations["config_subentries"]["dwelling"]["abort"])
     assert set(translations["selector"]["dwelling"]["options"]) == {
-        "no_address", "current", "future", "ended", "unknown"
+        "no_address", "building", "floor", "door", "current", "future", "ended", "unknown"
     }
 
 

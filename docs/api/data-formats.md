@@ -24,10 +24,10 @@ matching identifier and a non-null address object; address components may
 still be absent or null.
 
 The integration merges both responses into an `OCEADwelling` model whose `id`
-is the OCEA `local_id`, holding the address and occupations. No building, floor, door,
-staircase or lot field is documented or observed, so none is modelled; its
-`display_name` is therefore the address name, with a translated fallback
-applied by Home Assistant when the address yields no text.
+is the OCEA `local_id`, holding the address, occupations and optional building,
+floor and door designations. These designations accept strings or null; the
+observation contains strings. Names include the available designations with
+localized labels and a translated fallback when the address yields no text.
 
 ## Identifiers
 

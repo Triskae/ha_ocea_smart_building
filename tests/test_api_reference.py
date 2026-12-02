@@ -370,7 +370,22 @@ def test_observed_nested_resident_and_dwelling_shapes(reference):
     address = schemas["Dwelling"]["properties"]["local"]["properties"]["adresse"]
     assert set(address["properties"]["codePostal"]["type"]) == {"string", "integer", "null"}
     assert not address.get("required")
+    local = schemas["Dwelling"]["properties"]["local"]
+    for key in ("batiment", "etage", "numeroPorte"):
+        assert set(local["properties"][key]["type"]) == {"string", "null"}
+        assert key not in local["required"]
     assert "format" not in consent["properties"]["lastUpdateConsentement"]
+
+
+@pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
+def test_dwelling_location_schema_accepts_only_strings_or_null(reference, key):
+    Draft202012Validator = pytest.importorskip("jsonschema").Draft202012Validator
+    validator = Draft202012Validator(reference[2]["components"]["schemas"]["Dwelling"])
+    local = {"id": "dwelling-id", "adresse": {}}
+    for value in ("A1", "", None):
+        assert validator.is_valid({"local": {**local, key: value}})
+    for value in (1, True, [], {}):
+        assert not validator.is_valid({"local": {**local, key: value}})
 
 
 def test_missing_or_unclassified_coverage_is_rejected(reference):

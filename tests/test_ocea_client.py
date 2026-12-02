@@ -428,13 +428,16 @@ async def test_dwelling_access_and_details(aiohttp_server, monkeypatch):
         client = _client(session)
         client._auth._access_token = "token-placeholder"
         await client.check_dwelling_access("other-local")
-        state["api_response"] = {"local": {"id": "other-local", "adresse": {
-            "numeroRue": "9",
-            "complement": "Unit B",
-            "ville": "Example",
-            "codePostal": "12345",
-            "pays": "Country",
-        }}}
+        state["api_response"] = {"local": {
+            "id": "other-local", "batiment": "B", "etage": "02", "numeroPorte": "A1",
+            "adresse": {
+                "numeroRue": "9",
+                "complement": "Unit B",
+                "ville": "Example",
+                "codePostal": "12345",
+                "pays": "Country",
+            },
+        }}
         assert await client.get_dwelling_details("other-local") == OCEADwellingDetails(
             id="other-local",
             address=OCEAAddress(
@@ -443,7 +446,10 @@ async def test_dwelling_access_and_details(aiohttp_server, monkeypatch):
                 postal_code="12345",
                 city="Example",
                 country="Country",
-            )
+            ),
+            building="B",
+            floor="02",
+            door_number="A1",
         )
     assert [request[1] for request in state["requests"]] == [
         "/api/v1/local/other-local/dashboard/consos",

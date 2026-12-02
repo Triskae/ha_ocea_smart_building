@@ -478,13 +478,71 @@ def test_address_display_name(address: OCEAAddress, expected: str) -> None:
 
 def test_dwelling_merges_reference_and_details() -> None:
     occupation = OCEAOccupation.from_api({"dateDebut": "2020-01-01T00:00:00Z", "dateFin": None})
+    details = OCEADwellingDetails.from_api({
+        "local": {
+            "id": "local",
+            "adresse": {"numeroRue": "12 rue Exemple", "ville": "Paris"},
+            "batiment": "B",
+            "etage": "02",
+            "numeroPorte": "A1",
+        }
+    })
     dwelling = OCEADwelling.from_sources(
-        OCEADwellingReference("local", (occupation,)),
-        OCEADwellingDetails("local", OCEAAddress(street_number="12 rue Exemple", city="Paris")),
+        OCEADwellingReference("local", (occupation,)), details,
     )
-    assert dwelling == OCEADwelling("local", OCEAAddress(street_number="12 rue Exemple", city="Paris"), (occupation,))
-    assert dwelling.display_name == "12 rue Exemple, Paris"
+    assert dwelling == OCEADwelling(
+        "local", OCEAAddress(street_number="12 rue Exemple", city="Paris"), (occupation,),
+        building="B", floor="02", door_number="A1",
+    )
+    assert dwelling.display_name == "12 rue Exemple, Paris — Building B, Floor 02, Door A1"
     assert OCEADwelling("local", OCEAAddress(), ()).display_name == ""
+
+
+@pytest.mark.parametrize(
+    ("building", "floor", "door", "expected"),
+    [
+        (None, None, None, "Paris"),
+        (" B ", None, "", "Paris — Building B"),
+        (" ", "  02 ", None, "Paris — Floor 02"),
+        (None, None, " A  1 ", "Paris — Door A 1"),
+        ("B", "02", "A1", "Paris — Building B, Floor 02, Door A1"),
+    ],
+)
+def test_dwelling_display_name_with_available_location(
+    building: str | None, floor: str | None, door: str | None, expected: str,
+) -> None:
+    dwelling = OCEADwelling(
+        "local", OCEAAddress(city="Paris"), (),
+        building=building, floor=floor, door_number=door,
+    )
+    assert dwelling.display_name == expected
+
+
+def test_dwelling_display_name_with_localized_labels_and_missing_address() -> None:
+    dwelling = OCEADwelling("local", OCEAAddress(), (), floor="02", door_number="A1")
+    assert dwelling.format_display_name(
+        building_label="Bâtiment", floor_label="Étage", door_label="Porte",
+        no_address="Adresse indisponible",
+    ) == "Adresse indisponible — Étage 02, Porte A1"
+    assert dwelling.display_name == "Floor 02, Door A1"
+
+
+@pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
+@pytest.mark.parametrize("value", [1, True, [], {}])
+def test_dwelling_location_rejects_non_string_values(key: str, value: object) -> None:
+    with pytest.raises(OCEAApiError, match=f"Invalid dwelling field: {key}"):
+        OCEADwellingDetails.from_api({
+            "local": {"id": "local", "adresse": {}, key: value}
+        })
+
+
+def test_dwelling_location_preserves_empty_null_and_missing_values() -> None:
+    reference = OCEADwellingReference("local", ())
+    details = OCEADwellingDetails.from_api({
+        "local": {"id": "local", "adresse": {}, "batiment": "", "etage": None}
+    })
+    dwelling = OCEADwelling.from_sources(reference, details)
+    assert (dwelling.building, dwelling.floor, dwelling.door_number) == ("", None, None)
 
 
 def test_dwelling_rejects_mismatch_and_invalid_values() -> None:
