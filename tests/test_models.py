@@ -328,8 +328,8 @@ def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
         {"id": device_id, "pdsId": "ID-796"},
     )
 
-    assert resident.resident_id == resident_id
-    assert resident.dwellings[0].local_id == dwelling_id
+    assert resident.id == resident_id
+    assert resident.dwellings[0].id == dwelling_id
     assert pds.id == "ID-796"
     assert pds.code == pds_code
     assert meter.device_id == device_id
@@ -371,14 +371,15 @@ def test_unused_resource_identifiers_do_not_reject_usable_data() -> None:
         ("opaque-id", "opaque-id"),
         ("  opaque-id  ", "opaque-id"),
         ("  AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA  ",
-         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
-        ("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+         "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+        ("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+        ("AAAAAAAAAAAA4AAA8AAAAAAAAAAAAAAA", "AAAAAAAAAAAA4AAA8AAAAAAAAAAAAAAA"),
     ],
 )
 def test_resident_identity_accepts_nonempty_identifiers(identifier: str, expected: str) -> None:
-    """Keep arbitrary IDs and retain the established UUID v4 normalization."""
+    """Keep nonempty identifiers without interpreting their format."""
     resident = OCEAResident.from_api({"resident": {"id": identifier}})
-    assert resident.require_resident_id() == expected
+    assert resident.id == expected
 
 
 @pytest.mark.parametrize("resident", [{}, {"id": None}])
@@ -386,7 +387,7 @@ def test_missing_or_null_resident_identity_cannot_identify_account(
     resident: dict[str, object],
 ) -> None:
     with pytest.raises(OCEAResidentIdentityError):
-        OCEAResident.from_api({"resident": resident}).require_resident_id()
+        OCEAResident.from_api({"resident": resident})
 
 
 @pytest.mark.parametrize("value", [None, "", "   ", 42, True, []])
@@ -394,6 +395,8 @@ def test_required_identifiers_are_rejected(value: object) -> None:
     """Missing or invalid identity values cannot reach entity construction."""
     with pytest.raises(OCEAResidentIdentityError):
         OCEAResident.from_api({"resident": {"id": value}})
+    with pytest.raises(OCEAResidentIdentityError):
+        OCEAResident(name="", dwellings=(), id=value)  # type: ignore[arg-type]
     with pytest.raises(OCEAApiError):
         OCEAResident.from_api({
             "resident": {"id": "resident"}, "occupations": [{"logementId": value}]
@@ -418,7 +421,7 @@ def test_absent_required_identifiers_and_direct_entity_models_fail() -> None:
     with pytest.raises(OCEAApiError):
         OCEAPds.from_api({})
     with pytest.raises(OCEAApiError):
-        OCEADwellingReference(local_id="", occupations=())
+        OCEADwellingReference(id="", occupations=())
     with pytest.raises(OCEAApiError):
         OCEAPds(id="", fluid="EauFroide")
 
@@ -433,8 +436,8 @@ def test_non_uuid_business_identifiers_are_accepted() -> None:
     })
     pds = OCEAPdsData.from_api({"id": "ID-796"})
     device = OCEADeviceData.from_api({"pdsId": "ID-796"})
-    assert resident.require_resident_id() == "resident-opaque"
-    assert resident.dwellings[0].local_id == details.local_id == "dwelling-opaque"
+    assert resident.id == "resident-opaque"
+    assert resident.dwellings[0].id == details.id == "dwelling-opaque"
     assert pds.as_meter(device).identifier == device.pds_id == "ID-796"
 
 
@@ -448,8 +451,8 @@ def test_business_identifiers_are_trimmed_consistently() -> None:
     })
     pds = OCEAPdsData.from_api({"id": " PDS-X "})
     device = OCEADeviceData.from_api({"pdsId": " PDS-X "})
-    assert resident.require_resident_id() == "Resident-X"
-    assert resident.dwellings[0].local_id == details.local_id == "OCEADwelling-X"
+    assert resident.id == "Resident-X"
+    assert resident.dwellings[0].id == details.id == "OCEADwelling-X"
     assert pds.as_meter(device).identifier == "PDS-X"
 
 
@@ -502,13 +505,13 @@ def test_dwelling_requires_a_valid_identifier(local_id: object) -> None:
 
 
 def test_dwelling_accepts_any_nonempty_identifier_format() -> None:
-    assert OCEADwelling(" not-a-uuid ", OCEAAddress(), ()).local_id == "not-a-uuid"
+    assert OCEADwelling(" not-a-uuid ", OCEAAddress(), ()).id == "not-a-uuid"
 
 
 def test_dwellings_with_same_address_stay_distinct_in_local_id_map() -> None:
     address = OCEAAddress(street_number="12 rue Exemple", postal_code="75000", city="Paris")
     first, second = OCEADwelling("first", address, ()), OCEADwelling("second", address, ())
-    known = {dwelling.local_id: dwelling for dwelling in (first, second)}
+    known = {dwelling.id: dwelling for dwelling in (first, second)}
 
     assert first.display_name == second.display_name == "12 rue Exemple, 75000 Paris"
     assert known["second"] is second
@@ -584,7 +587,7 @@ def test_invalid_resident_fields_raise(data: dict[str, object]) -> None:
 )
 def test_dwelling_address(data: dict[str, object], expected: OCEAAddress) -> None:
     assert OCEADwellingDetails.from_api(data) == OCEADwellingDetails(
-        local_id="local", address=expected
+        id="local", address=expected
     )
 
 

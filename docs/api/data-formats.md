@@ -23,8 +23,8 @@ complete dwelling records. The separate dwelling response must contain its
 matching identifier and a non-null address object; address components may
 still be absent or null.
 
-The integration merges both responses into a `Dwelling` model keyed by its
-`local_id`, holding the address and occupations. No building, floor, door,
+The integration merges both responses into an `OCEADwelling` model whose `id`
+is the OCEA `local_id`, holding the address and occupations. No building, floor, door,
 staircase or lot field is documented or observed, so none is modelled; its
 `display_name` is therefore the address name, with a translated fallback
 applied by Home Assistant when the address yields no text.
@@ -33,7 +33,7 @@ applied by Home Assistant when the address yields no text.
 
 | API location | Meaning | Evidence and integration use |
 | --- | --- | --- |
-| `resident.id` | Resident account | UUID v4 observed, but any nonempty string is accepted for the account ConfigEntry unique ID. UUID v4 values remain canonicalized for compatibility. Stability across email changes is an operational assumption, not proven by a capture. |
+| `resident.id` | Resident account | UUID v4 observed, but any nonempty string is accepted for the account ConfigEntry unique ID. Stability across email changes is an operational assumption, not proven by a capture. |
 | `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; not used by the integration. |
 | `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | Nonempty strings required; `local.id` must match the request and its address must be present. `logementId` is used for subentries, API calls and private-cache keys. |
 | PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Required nonempty strings, distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. |
@@ -45,8 +45,8 @@ applied by Home Assistant when the address yields no text.
 
 Observed examples and the reported convention do not establish an exhaustive
 server contract. Identifiers accept opaque strings and UUIDs of other versions
-after trimming surrounding whitespace, without changing their case. The resident identifier is required; UUID v4 normalization
-is retained only to preserve existing account identities. Home Assistant `entry_id`,
+after trimming surrounding whitespace, without changing their case. The resident identifier is required.
+Home Assistant `entry_id`,
 `subentry_id`, entity IDs and device IDs are separate internal identifiers.
 Private history storage keys are hashes of dwelling IDs, not OCEA resource IDs.
 Fixture UUIDs are synthetic placeholders, not captured identifiers.

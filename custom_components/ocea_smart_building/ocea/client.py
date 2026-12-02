@@ -154,7 +154,7 @@ class OCEAApiClient:
         path_id = quote(local_id, safe="")
         result = await self._api_request("GET", f"/api/v1/local/{path_id}", diagnostic="dwelling")
         details = OCEADwellingDetails.from_api(_object_response(result))
-        if details.local_id != local_id:
+        if details.id != local_id:
             raise OCEAApiError("Dwelling identifier does not match request")
         return details
 
@@ -166,7 +166,7 @@ class OCEAApiClient:
             )
         )
         details = OCEADwellingDetails.from_api(result)
-        if details.local_id != local_id:
+        if details.id != local_id:
             raise OCEAApiError("Dwelling identifier does not match request")
         return list(OCEADwellingFluids.from_api(result).fluids)
 

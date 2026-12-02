@@ -64,7 +64,7 @@ def _requested(*items: OCEADwellingDetails | Exception):
         item = queue.pop(0) if len(queue) > 1 else queue[0]
         if isinstance(item, Exception):
             raise item
-        return replace(item, local_id=local_id)
+        return replace(item, id=local_id)
 
     return respond
 
@@ -109,7 +109,7 @@ async def test_user_flow_recovers_from_auth_error(hass: HomeAssistant) -> None:
             None,
         ]
         client_class.return_value.get_resident.return_value = RESIDENT
-        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         inputs = {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
@@ -167,7 +167,7 @@ async def test_user_flow_rejects_invalid_resident_identity(
     [
         (RESIDENT_ID, RESIDENT_ID),
         ("opaque-resident", "opaque-resident"),
-        ("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+        ("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
     ],
 )
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -183,7 +183,7 @@ async def test_user_flow_deduplicates_resident_not_email(
     with patch(
         "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
     ) as client_class:
-        client_class.return_value.get_resident.return_value = replace(RESIDENT, resident_id=reported_id)
+        client_class.return_value.get_resident.return_value = replace(RESIDENT, id=reported_id)
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_EMAIL: "other@example.com", CONF_PASSWORD: OLD_PASSWORD}
@@ -193,7 +193,10 @@ async def test_user_flow_deduplicates_resident_not_email(
     assert hass.config_entries.async_entries(DOMAIN) == [existing]
 
 
-@pytest.mark.parametrize("resident_id", [RESIDENT_ID, "opaque-resident"])
+@pytest.mark.parametrize(
+    "resident_id",
+    [RESIDENT_ID, "opaque-resident", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"],
+)
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_user_flow_allows_different_resident(hass: HomeAssistant, resident_id: str) -> None:
     """A different resident is not identified by an existing account's email."""
@@ -208,8 +211,8 @@ async def test_user_flow_allows_different_resident(hass: HomeAssistant, resident
         ) as client_class,
         patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
     ):
-        client_class.return_value.get_resident.return_value = replace(RESIDENT, resident_id=resident_id)
-        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client_class.return_value.get_resident.return_value = replace(RESIDENT, id=resident_id)
+        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
@@ -403,7 +406,7 @@ async def test_reauthentication_rejects_another_account_with_dwelling_access(
         patch.object(hass.config_entries, "async_schedule_reload"),
     ):
         client_class.return_value.get_resident.return_value = replace(
-            RESIDENT, resident_id="7bb10000-0000-4000-8000-000000000002"
+            RESIDENT, id="7bb10000-0000-4000-8000-000000000002"
         )
         result = await _async_init_reauth(hass, config_entry)
         result = await hass.config_entries.flow.async_configure(
@@ -503,7 +506,7 @@ async def test_flows_recover_from_errors(
         patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
         patch.object(hass.config_entries, "async_schedule_reload"),
     ):
-        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         client_class.return_value.get_resident.side_effect = [
             OCEAResident.from_api({"resident": {"id": RESIDENT_ID}, **failure})
             if isinstance(failure, dict)
@@ -540,7 +543,7 @@ async def test_user_flow_rejects_duplicate_dwelling(
         "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
     ) as client_class:
         client_class.return_value.get_resident.return_value = replace(
-            RESIDENT, resident_id="7bb10000-0000-4000-8000-000000000002"
+            RESIDENT, id="7bb10000-0000-4000-8000-000000000002"
         )
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
@@ -568,7 +571,7 @@ async def test_user_replaces_incompatible_entry(
         patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
     ):
         client_class.return_value.get_resident.return_value = RESIDENT
-        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "legacy_entry"
@@ -668,7 +671,7 @@ async def test_subentry_without_available_dwellings_aborts(
     ) as client_class:
         client = client_class.return_value
         client.get_resident.return_value = OCEAResident(
-            name="Synthetic", dwellings=dwellings, resident_id=RESIDENT_ID
+            name="Synthetic", dwellings=dwellings, id=RESIDENT_ID
         )
         if denied:
             client.check_dwelling_access.side_effect = OCEAApiError("forbidden", status=403)
@@ -705,8 +708,8 @@ async def test_same_account_can_add_another_dwelling(hass: HomeAssistant) -> Non
             "occupations": [{"logementId": "first"}, {"logementId": OLD_LOCAL_ID}]
         })
         client_class.return_value.get_dwelling_details.side_effect = _requested(
-            OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()),
-            OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()),
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()),
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()),
         )
         result = await hass.config_entries.subentries.async_init(
             (existing.entry_id, SUBENTRY_TYPE_DWELLING),
@@ -739,7 +742,7 @@ async def test_subentry_addition_blocked_for_incompatible_entry(
                 {"logementId": "second"},
             ],
         })
-        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.subentries.async_init(
             (config_entry.entry_id, SUBENTRY_TYPE_DWELLING),
             context={"source": SOURCE_USER},
@@ -781,8 +784,8 @@ async def test_subentry_selects_one_of_multiple_available_dwellings(
             ],
         })
         client.get_dwelling_details.side_effect = _requested(
-            OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress(city="First city")),
-            OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress(city="Second city")),
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress(city="First city")),
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress(city="Second city")),
         )
         result = await hass.config_entries.subentries.async_init(
             (config_entry.entry_id, SUBENTRY_TYPE_DWELLING),
@@ -828,7 +831,7 @@ async def test_single_initial_dwelling_uses_available_address(hass: HomeAssistan
         client_class.return_value.get_resident.return_value = RESIDENT
         client_class.return_value.get_dwelling_details.side_effect = _requested(
             OCEADwellingDetails(
-                local_id="synthetic-local", address=OCEAAddress(city="Synthetic city")
+                id="synthetic-local", address=OCEAAddress(city="Synthetic city")
             )
         )
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
@@ -852,7 +855,7 @@ async def test_reconfigure_rejects_another_account_with_dwelling_access(
         patch.object(hass.config_entries, "async_schedule_reload"),
     ):
         client_class.return_value.get_resident.return_value = replace(
-            RESIDENT, resident_id="7bb10000-0000-4000-8000-000000000002"
+            RESIDENT, id="7bb10000-0000-4000-8000-000000000002"
         )
         result = await _async_init_reconfigure(hass, config_entry)
         result = await hass.config_entries.flow.async_configure(
@@ -902,7 +905,7 @@ async def test_flows_use_validated_dwelling_when_name_missing(
         patch("custom_components.ocea_smart_building.async_setup_entry", return_value=True),
         patch.object(hass.config_entries, "async_schedule_reload"),
     ):
-        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         client_class.return_value.get_resident.return_value = OCEAResident.from_api({
             "resident": {"id": RESIDENT_ID},
             "occupations": [{"logementId": OLD_LOCAL_ID}]
@@ -1241,11 +1244,11 @@ async def test_user_selects_accessible_dwelling(
         client.get_resident.return_value = OCEAResident.from_api(data)
         client.check_dwelling_access.side_effect = check_access
         client.get_dwelling_details.side_effect = _requested(
-            OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress(
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress(
                 street_number=" 7 ", complement=" Unit A ", postal_code="12345",
                 city="Example", country="Country",
             )),
-            OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()),
+            OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()),
         )
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
@@ -1342,7 +1345,7 @@ async def test_user_access_errors_can_be_retried(
     ):
         client = client_class.return_value
         client.get_resident.return_value = RESIDENT
-        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         client.check_dwelling_access.side_effect = [failure, None]
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         inputs = {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
@@ -1400,7 +1403,7 @@ async def test_resident_fetch_failure_does_not_save_and_allows_retry(
         patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload,
     ):
         client = client_class.return_value
-        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         client.get_resident.side_effect = [failure, RESIDENT]
         result = await hass.config_entries.flow.async_init(DOMAIN, context=context)
         inputs = {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: "replacement"}
@@ -1455,7 +1458,7 @@ async def test_detail_forbidden_leaves_single_valid_dwelling(hass: HomeAssistant
             "occupations": [{"logementId": "first"}, {"logementId": "second"}]
         })
         client.get_dwelling_details.side_effect = _requested(
-            OCEAApiError("forbidden", status=403), OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress())
+            OCEAApiError("forbidden", status=403), OCEADwellingDetails(id="synthetic-local", address=OCEAAddress())
         )
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
@@ -1495,9 +1498,9 @@ async def test_dwelling_detail_errors_allow_retry(
         ]
         client.get_dwelling_details.side_effect = _requested(
             *(
-                [failure, failure, OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress())]
+                [failure, failure, OCEADwellingDetails(id="synthetic-local", address=OCEAAddress())]
                 if failure.status == 403
-                else [failure, OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress())]
+                else [failure, OCEADwellingDetails(id="synthetic-local", address=OCEAAddress())]
             )
         )
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
@@ -1519,7 +1522,7 @@ async def test_abandon_dwelling_selection_discards_flow(hass: HomeAssistant) -> 
             "resident": {"id": RESIDENT_ID},
             "occupations": [{"logementId": "first"}, {"logementId": "second"}]
         })
-        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
@@ -1553,7 +1556,7 @@ async def test_selector_missing_translations_uses_safe_title(hass: HomeAssistant
             ),
             RESIDENT,
         ]
-        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         inputs = {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}
         result = await hass.config_entries.flow.async_configure(result["flow_id"], inputs)
@@ -1583,7 +1586,7 @@ async def test_selector_translation_unexpected_error_is_reported(hass: HomeAssis
         ),
     ):
         client_class.return_value.get_resident.return_value = RESIDENT
-        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(local_id="synthetic-local", address=OCEAAddress()))
+        client_class.return_value.get_dwelling_details.side_effect = _requested(OCEADwellingDetails(id="synthetic-local", address=OCEAAddress()))
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_EMAIL: OLD_EMAIL, CONF_PASSWORD: OLD_PASSWORD}

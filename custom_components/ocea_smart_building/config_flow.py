@@ -65,7 +65,7 @@ async def _accessible_dwellings(
     accessible = []
     for dwelling in dwellings:
         try:
-            await client.check_dwelling_access(dwelling.local_id)
+            await client.check_dwelling_access(dwelling.id)
         except OCEAApiError as err:
             if err.status != 403:
                 raise
@@ -81,12 +81,12 @@ async def _known_dwellings(
     known: dict[str, OCEADwelling] = {}
     for reference in dwellings:
         try:
-            details = await client.get_dwelling_details(reference.local_id)
+            details = await client.get_dwelling_details(reference.id)
         except OCEAApiError as err:
             if err.status != 403:
                 raise
         else:
-            known[reference.local_id] = OCEADwelling.from_sources(reference, details)
+            known[reference.id] = OCEADwelling.from_sources(reference, details)
     return known
 
 
@@ -117,7 +117,7 @@ async def _dwelling_choices(
         label = f"{index}. {title}"
         if status_label:
             label = f"{label} — {status_label}"
-        choices[dwelling.local_id] = _DwellingChoice(dwelling.local_id, title, label)
+        choices[dwelling.id] = _DwellingChoice(dwelling.id, title, label)
     return choices
 
 
@@ -199,7 +199,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
         local_ids = {
             subentry.data[CONF_LOCAL_ID] for subentry in entry.subentries.values()
         }
-        if not local_ids.intersection(dwelling.local_id for dwelling in resident.dwellings):
+        if not local_ids.intersection(dwelling.id for dwelling in resident.dwellings):
             return False
         self.hass.config_entries.async_update_entry(entry, unique_id=resident_id)
         return True
@@ -288,7 +288,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 await client.validate_credentials()
                 resident = await client.get_resident()
-                resident_id = resident.require_resident_id()
+                resident_id = resident.id
                 await self.async_set_unique_id(resident_id)
                 self._abort_if_unique_id_configured(error="account_already_configured")
                 if not resident.dwellings:
@@ -301,7 +301,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
                         configured = _configured_local_ids(self.hass)
                         available = [
                             dwelling for dwelling in accessible
-                            if dwelling.local_id not in configured
+                            if dwelling.id not in configured
                         ]
                         if not available:
                             return self.async_abort(reason="already_configured")
@@ -402,7 +402,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 await client.validate_credentials()
                 resident = await client.get_resident()
-                resident_id = resident.require_resident_id()
+                resident_id = resident.id
                 if not self._resident_matches_entry(
                     entry, resident_id, resident, user_input[CONF_EMAIL]
                 ):
@@ -482,7 +482,7 @@ class OCEASmartBuildingConfigFlow(ConfigFlow, domain=DOMAIN):
             try:
                 await client.validate_credentials()
                 resident = await client.get_resident()
-                resident_id = resident.require_resident_id()
+                resident_id = resident.id
                 if not self._resident_matches_entry(entry, resident_id, resident, email):
                     errors["base"] = "account_mismatch"
             except OCEAResidentIdentityError:
@@ -584,7 +584,7 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
         try:
             await client.validate_credentials()
             resident = await client.get_resident()
-            if resident.require_resident_id() != entry.unique_id:
+            if resident.id != entry.unique_id:
                 return self.async_abort(reason="account_mismatch")
             if not resident.dwellings:
                 return self.async_abort(reason="no_occupation")
@@ -593,7 +593,7 @@ class OCEADwellingSubentryFlow(ConfigSubentryFlow):
             available = [
                 dwelling
                 for dwelling in accessible
-                if dwelling.local_id not in configured_ids
+                if dwelling.id not in configured_ids
             ]
             if not available and accessible:
                 return self.async_abort(reason="already_configured")

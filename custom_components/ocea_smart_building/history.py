@@ -95,7 +95,7 @@ def _occupation_start(
     """Find the unique current occupation for the configured dwelling."""
     matching: list[date] = []
     for dwelling in resident.dwellings:
-        if dwelling.local_id != local_id:
+        if dwelling.id != local_id:
             continue
         for occupation in dwelling.occupations:
             if occupation.start is None or (

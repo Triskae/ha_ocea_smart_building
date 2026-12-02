@@ -97,7 +97,7 @@ components for display; the config flow supplies a translated fallback when the
 address is empty.
 
 A dwelling is represented by the immutable `OCEADwelling` model in `ocea/models.py`,
-identified by its required `local_id` (any nonempty OCEA string) and holding its
+identified by its required `id` (the OCEA `local_id`, any nonempty string) and holding its
 required, non-null `address` and the resident's occupations when known. It is
 built from the resident's dwelling reference (occupations) and the dwelling
 details (address, with `local.id` checked against the requested ID).

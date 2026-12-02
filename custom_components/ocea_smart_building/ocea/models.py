@@ -9,7 +9,6 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import Literal, NotRequired, Required, TypedDict, TypeGuard, cast
-from uuid import UUID
 
 from .const import OCEA_TIME_ZONE
 from .exceptions import OCEAApiError, OCEAResidentIdentityError
@@ -460,13 +459,13 @@ class OCEAOccupation:
 class OCEADwellingReference:
     """A dwelling reference and its occupations from the resident response."""
 
-    local_id: str
+    id: str
     occupations: tuple[OCEAOccupation, ...]
 
     def __post_init__(self) -> None:
         object.__setattr__(
-            self, "local_id",
-            _required_identifier({"id": self.local_id}, "id", "dwelling identifier"),
+            self, "id",
+            _required_identifier({"id": self.id}, "id", "dwelling identifier"),
         )
 
     def status(self, now: datetime) -> OccupationStatus:
@@ -481,24 +480,16 @@ class OCEAResident:
 
     name: str
     dwellings: tuple[OCEADwellingReference, ...]
-    resident_id: str
+    id: str
 
     def __post_init__(self) -> None:
         try:
             resident_id = _required_identifier(
-                {"id": self.resident_id}, "id", "resident identifier"
+                {"id": self.id}, "id", "resident identifier"
             )
         except OCEAApiError as err:
             raise OCEAResidentIdentityError(str(err)) from err
-        object.__setattr__(self, "resident_id", resident_id)
-
-    def require_resident_id(self) -> str:
-        """Return a required resident identifier, preserving existing UUID v4 identities."""
-        try:
-            parsed = UUID(self.resident_id)
-        except ValueError:
-            return self.resident_id
-        return str(parsed) if parsed.version == 4 else self.resident_id
+        object.__setattr__(self, "id", resident_id)
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAResident:
@@ -530,7 +521,7 @@ class OCEAResident:
                 OCEADwellingReference(local_id, tuple(occupations))
                 for local_id, occupations in dwellings.items()
             ),
-            resident_id=resident_id,
+            id=resident_id,
         )
 
 
@@ -577,13 +568,13 @@ class OCEAAddress:
 class OCEADwellingDetails:
     """Validated details used to distinguish an accessible dwelling."""
 
-    local_id: str
+    id: str
     address: OCEAAddress
 
     def __post_init__(self) -> None:
         object.__setattr__(
-            self, "local_id",
-            _required_identifier({"id": self.local_id}, "id", "dwelling identifier"),
+            self, "id",
+            _required_identifier({"id": self.id}, "id", "dwelling identifier"),
         )
         if not isinstance(self.address, OCEAAddress):
             raise OCEAApiError("Invalid dwelling address")
@@ -599,7 +590,7 @@ class OCEADwellingDetails:
         if not isinstance(address, dict):
             raise OCEAApiError("Invalid dwelling address")
         return cls(
-            local_id=local_id,
+            id=local_id,
             address=OCEAAddress.from_api(cast(dict[str, object], address)),
         )
 
@@ -612,14 +603,14 @@ class OCEADwelling:
     building, floor or lot details are not returned by the known endpoints.
     """
 
-    local_id: str
+    id: str
     address: OCEAAddress
     occupations: tuple[OCEAOccupation, ...]
 
     def __post_init__(self) -> None:
         object.__setattr__(
-            self, "local_id",
-            _required_identifier({"id": self.local_id}, "id", "dwelling identifier"),
+            self, "id",
+            _required_identifier({"id": self.id}, "id", "dwelling identifier"),
         )
         if not isinstance(self.address, OCEAAddress):
             raise OCEAApiError("Invalid dwelling address")
@@ -629,9 +620,9 @@ class OCEADwelling:
         cls, reference: OCEADwellingReference, details: OCEADwellingDetails
     ) -> OCEADwelling:
         """Merge the resident reference with the dwelling details."""
-        if reference.local_id != details.local_id:
+        if reference.id != details.id:
             raise OCEAApiError("Dwelling identifier does not match reference")
-        return cls(reference.local_id, details.address, reference.occupations)
+        return cls(reference.id, details.address, reference.occupations)
 
     @property
     def display_name(self) -> str:

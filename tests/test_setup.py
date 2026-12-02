@@ -93,7 +93,7 @@ def _resident_for(entry: MockConfigEntry) -> OCEAResident:
             if isinstance((local_id := subentry.data.get(CONF_LOCAL_ID)), str)
             and local_id.strip()
         ),
-        resident_id="resident-id",
+        id="resident-id",
     )
 
 
@@ -373,7 +373,7 @@ async def test_setup_rejects_different_resident_before_creating_entities(
         pytest.raises(ConfigEntryAuthFailed, match="does not match"),
     ):
         client.return_value.get_resident.return_value = OCEAResident(
-            name="", dwellings=(), resident_id="other-resident"
+            name="", dwellings=(), id="other-resident"
         )
         await async_setup_entry(hass, entry)
     forward.assert_not_called()
@@ -1015,7 +1015,7 @@ async def test_migrating_legacy_entry_preserves_recorder_data(
         client.return_value.get_resident.return_value = OCEAResident(
             name="Synthetic",
             dwellings=(OCEADwellingReference("local", ()),),
-            resident_id="resident-id",
+            id="resident-id",
         )
         client.return_value.get_pds.return_value = [
             OCEAPdsData.from_api({"id": "pds-1", "fluide": "EauFroide"})

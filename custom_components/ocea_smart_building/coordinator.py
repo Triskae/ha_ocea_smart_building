@@ -203,7 +203,7 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
     @property
     def local_id(self) -> str:
         """Return the dwelling's OCEA identifier."""
-        return self.dwelling.local_id
+        return self.dwelling.id
 
     async def _async_setup(self) -> None:
         """Discover supported dwelling meters once, before the first refresh."""
@@ -307,7 +307,7 @@ class OCEADwellingRuntime:
     @property
     def local_id(self) -> str:
         """Return the dwelling's OCEA identifier."""
-        return self.dwelling.local_id
+        return self.dwelling.id
 
 
 @dataclass(slots=True)

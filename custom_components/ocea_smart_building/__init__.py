@@ -231,7 +231,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
     try:
         await client.validate_credentials()
         resident = await client.get_resident()
-        resident_id = resident.require_resident_id()
+        resident_id = resident.id
         if entry.unique_id is None:
             existing = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, resident_id)
             if existing is not None and existing.entry_id != entry.entry_id:
@@ -308,8 +308,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         }
         for reference in resident.dwellings:
             try:
-                details = await client.get_dwelling_details(reference.local_id)
-                known_dwellings[reference.local_id] = OCEADwelling.from_sources(
+                details = await client.get_dwelling_details(reference.id)
+                known_dwellings[reference.id] = OCEADwelling.from_sources(
                     reference, details
                 )
             except OCEAAuthError as err:
@@ -317,7 +317,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
             except OCEAApiError as err:
                 if err.status == 401:
                     raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
-                if err.status != 403 or reference.local_id in configured_ids:
+                if err.status != 403 or reference.id in configured_ids:
                     retry_discovery = True
                     _LOGGER.warning("Unable to load an OCEA dwelling; discovery will be retried")
                 else:

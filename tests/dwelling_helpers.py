@@ -9,7 +9,7 @@ from custom_components.ocea_smart_building.ocea import (
 
 def dwelling_details(local_id: str) -> OCEADwellingDetails:
     """Return synthetic details matching the requested dwelling."""
-    return OCEADwellingDetails(local_id=local_id, address=OCEAAddress())
+    return OCEADwellingDetails(id=local_id, address=OCEAAddress())
 
 
 def dwelling_model(local_id: str) -> OCEADwelling:

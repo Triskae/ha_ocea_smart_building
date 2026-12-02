@@ -308,7 +308,7 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
     ):
         client.return_value.get_resident.return_value = OCEAResident(
             name="", dwellings=(OCEADwellingReference("local-123", ()),),
-            resident_id="resident-id",
+            id="resident-id",
         )
         client.return_value.get_dwelling_details.side_effect = dwelling_details
         client.return_value.get_pds.return_value = [
