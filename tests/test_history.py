@@ -97,7 +97,7 @@ def _meter(
 ) -> OCEAMeter:
     return OCEAMeter.from_api(
         {"id": pds_id, "fluide": fluid},
-        {"datePose": installation_date, "numeroSerie": "example"},
+        {"pdsId": pds_id, "datePose": installation_date, "numeroSerie": "example"},
     )
 
 
@@ -317,6 +317,7 @@ async def test_history_worker_cancels_other_series_after_unexpected_error(
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
         }]
@@ -424,6 +425,7 @@ async def test_history_worker_recovers_after_scheduling_error(
 
 def test_occupation_and_meter_dates_are_distinct() -> None:
     resident = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [
             {"logementId": "other", "dateDebut": "2022-01-01T00:00:00Z", "dateFin": None},
             {"logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None},
@@ -455,6 +457,7 @@ def test_occupation_dates_use_api_calendar_days(
 ) -> None:
     """Keep the supplied calendar days despite crossing midnight in UTC."""
     resident = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": start, "dateFin": end}]
     })
     assert _occupation_start(resident, "local", today) == expected_start
@@ -477,7 +480,7 @@ async def test_history_does_not_fetch_without_unique_occupation(
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
-    client.get_resident.return_value = OCEAResident.from_api({"occupations": occupations})
+    client.get_resident.return_value = OCEAResident.from_api({"resident": {"id": "resident-id"}, "occupations": occupations})
     meter = _meter()
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
@@ -522,6 +525,7 @@ async def test_dwelling_history_start_uses_selected_meters(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local", "dateDebut": f"{occupation}T00:00:00Z", "dateFin": None
         }]
@@ -569,6 +573,7 @@ async def test_dwelling_fluids_have_independent_installation_bounds(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
         }]
@@ -662,6 +667,7 @@ async def test_dwelling_history_backfill_correction_and_restore(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     client.get_dwelling_fluids.return_value = ["EauFroide", "EauChaude", CETC_FLUID, "Other"]
@@ -760,6 +766,7 @@ async def test_dwelling_changed_bound_limits_rechecks_and_preserves_recorded_val
     })
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
         }]
@@ -865,6 +872,7 @@ async def test_replaced_meter_bounds_requests_and_keeps_old_statistics(
     })
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
         }]
@@ -949,6 +957,7 @@ async def test_history_rejects_response_before_requested_floor(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
         }]
@@ -993,6 +1002,7 @@ async def test_dwelling_cetc_rejects_non_energy_unit(hass: HomeAssistant) -> Non
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     client.get_dwelling_fluids.return_value = [CETC_FLUID]
@@ -1026,6 +1036,7 @@ async def test_dwelling_uses_supported_pds_fluids(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     client.get_dwelling_fluids.return_value = ["FutureWater"]
@@ -1071,6 +1082,7 @@ async def test_invalid_dwelling_period_does_not_block_other_fluid(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     client.get_dwelling_fluids.return_value = ["EauChaude", "EauFroide"]
@@ -1109,6 +1121,7 @@ async def test_dwelling_backfill_requests_bounded_periods_across_restarts(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2023-10-01T00:00:00Z", "dateFin": None}]
     })
     client.get_dwelling_fluids.return_value = ["EauFroide"]
@@ -1141,6 +1154,7 @@ async def test_backfill_splits_a_range_rejected_for_size(hass: HomeAssistant) ->
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local",
             "dateDebut": "2024-01-01T00:00:00Z",
@@ -1197,6 +1211,7 @@ async def test_history_requests_respect_concurrency_limit(hass: HomeAssistant) -
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local",
             "dateDebut": "2024-01-01T00:00:00Z",
@@ -1349,6 +1364,7 @@ async def test_calendar_boundaries_recorder_correction_and_cache_restore(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{
             "logementId": "local",
             "dateDebut": f"{first_day.isoformat()}T00:00:00+01:00",
@@ -1429,6 +1445,7 @@ async def test_existing_history_is_preserved_when_occupation_start_moves_forward
 
     def resident(start: str) -> OCEAResident:
         return OCEAResident.from_api({
+            "resident": {"id": "resident-id"},
             "occupations": [{"logementId": "local", "dateDebut": start, "dateFin": None}]
         })
 
@@ -1531,6 +1548,7 @@ async def test_backfill_restart_and_correction_update_external_statistics(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None}]
     })
     client.get_pds_consumption.side_effect = [
@@ -1629,6 +1647,7 @@ async def test_failed_history_is_retried_without_blocking_recent_data(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None}]
     })
     client.get_pds_consumption.side_effect = [
@@ -1680,6 +1699,7 @@ async def test_current_month_backfill_reuses_coordinator_readings(hass: HomeAssi
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     meter = _meter("2024-03-01")
@@ -1734,6 +1754,7 @@ async def test_history_response_wins_over_stale_current_month_reading(
     )
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api(
@@ -1792,6 +1813,7 @@ async def test_invalid_cetc_data_does_not_advance_history(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api(
@@ -1838,6 +1860,7 @@ async def test_meter_type_change_keeps_water_and_energy_histories_separate(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     coordinator = _coordinator(hass, client, entry)
@@ -1875,11 +1898,13 @@ async def test_invalid_meter_does_not_block_other_meters(hass: HomeAssistant) ->
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     bad_meter = _meter(None, CETC_FLUID)
     good_meter = OCEAMeter.from_api(
-        {"id": "pds-2", "fluide": "EauChaude"}, {"datePose": "2024-03-01"}
+        {"id": "pds-2", "fluide": "EauChaude"},
+        {"pdsId": "pds-2", "datePose": "2024-03-01"},
     )
     readings = {
         meter.identifier: _build_meter_data(
@@ -1915,6 +1940,7 @@ async def test_missing_cache_reuses_existing_statistics_series(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None}]
     })
     client.get_pds_consumption.side_effect = [
@@ -2129,6 +2155,7 @@ async def test_invalid_cache_rebuilds_without_changing_statistic_id(
     await history_store(hass, entry.entry_id).async_save({"generation": "bad", "meters": []})
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     meter = _meter("2024-03-01")
@@ -2166,6 +2193,7 @@ async def test_backfill_progress_advances_across_restart_without_five_hour_gate(
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
     client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
         "occupations": [{"logementId": "local", "dateDebut": "2023-10-01T00:00:00Z", "dateFin": None}]
     })
     client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api(

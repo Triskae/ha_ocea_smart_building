@@ -41,7 +41,7 @@ from .ocea import (
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
-    OCEADwelling,
+    OCEADwellingReference,
     OCEAResident,
     OCEAResidentIdentityError,
 )
@@ -53,15 +53,13 @@ _LOGGER = logging.getLogger(__name__)
 class _DwellingChoice:
     """A dwelling and its user-facing presentation."""
 
-    dwelling: OCEADwelling
+    dwelling: OCEADwellingReference
     title: str
     label: str
 
 
-def _format_address(address: OCEAAddress | None) -> str | None:
+def _format_address(address: OCEAAddress) -> str | None:
     """Format the available address fields for the dwelling selector."""
-    if address is None:
-        return None
     parts = (
         address.street_number,
         address.complement,
@@ -73,8 +71,8 @@ def _format_address(address: OCEAAddress | None) -> str | None:
 
 
 async def _accessible_dwellings(
-    client: OCEAApiClient, dwellings: tuple[OCEADwelling, ...]
-) -> list[OCEADwelling]:
+    client: OCEAApiClient, dwellings: tuple[OCEADwellingReference, ...]
+) -> list[OCEADwellingReference]:
     """Check each distinct dwelling without masking other API failures."""
     accessible = []
     for dwelling in dwellings:
@@ -89,10 +87,10 @@ async def _accessible_dwellings(
 
 
 async def _dwelling_choices(
-    hass: HomeAssistant, client: OCEAApiClient, dwellings: list[OCEADwelling]
+    hass: HomeAssistant, client: OCEAApiClient, dwellings: list[OCEADwellingReference]
 ) -> list[_DwellingChoice]:
     """Fetch address details and construct one consistent choice per dwelling."""
-    details_by_dwelling: list[tuple[OCEADwelling, str | None]] = []
+    details_by_dwelling: list[tuple[OCEADwellingReference, str | None]] = []
     for dwelling in dwellings:
         try:
             details = await client.get_dwelling_details(dwelling.local_id)

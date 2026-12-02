@@ -254,6 +254,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
     dwellings: dict[str, OCEADwellingRuntime] = {}
     try:
         for subentry in entry.subentries.values():
+            local_id = subentry.data.get(CONF_LOCAL_ID)
+            if not isinstance(local_id, str) or not local_id.strip():
+                raise ConfigEntryError("OCEA dwelling identifier is missing or invalid")
+        for subentry in entry.subentries.values():
             if subentry.unique_id is not None:
                 continue
             local_id = subentry.data[CONF_LOCAL_ID]

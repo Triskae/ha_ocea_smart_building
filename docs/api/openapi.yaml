@@ -20,7 +20,7 @@ paths:
       summary: Read the current resident and occupations
       responses:
         '200':
-          description: Resident information; field presence is not guaranteed.
+          description: Resident information; the integration requires the identity fields below.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Resident'}
@@ -324,12 +324,12 @@ components:
       name: localId
       in: path
       required: true
-      schema: {type: string}
+      schema: {type: string, nullable: false, minLength: 1, pattern: '\S'}
     pdsId:
       name: pdsId
       in: path
       required: true
-      schema: {type: string}
+      schema: {type: string, nullable: false, minLength: 1, pattern: '\S'}
     fluide:
       name: fluide
       in: path
@@ -421,13 +421,19 @@ components:
       examples: [m3, kWh]
     Resident:
       type: object
+      required: [resident]
       properties:
         resident:
-          type: [object, 'null']
-          description: The portal maps resident details when present.
+          type: object
+          nullable: false
+          required: [id]
+          description: Resident details required by the integration.
           properties:
             id:
-              type: [string, 'null']
+              type: string
+              nullable: false
+              minLength: 1
+              pattern: '\S'
               description: UUID v4 observed; the integration requires a nonempty string, and identifier stability is not established by observation alone.
             nom: {type: [string, 'null']}
             prenom:
@@ -443,12 +449,16 @@ components:
           description: The portal maps occupations; the integration expects a list.
           items:
             type: object
+            required: [logementId]
             properties:
               residentId:
                 type: [string, 'null']
                 description: Resident identifier associated with the occupation; UUID v4 is reported, but not guaranteed.
               logementId:
                 type: string
+                nullable: false
+                minLength: 1
+                pattern: '\S'
                 description: The integration expects a nonempty dwelling identifier; UUID v4 is reported, but not guaranteed.
               dateDebut:
                 type: [string, 'null']
@@ -486,16 +496,23 @@ components:
         logOutCallbackUrl: {}
     Dwelling:
       type: object
+      required: [local]
       properties:
         local:
-          type: [object, 'null']
-          description: The portal maps dwelling details; the integration expects an object.
+          type: object
+          nullable: false
+          required: [id, adresse]
+          description: Dwelling details required by the integration.
           properties:
             id:
-              type: [string, 'null']
+              type: string
+              nullable: false
+              minLength: 1
+              pattern: '\S'
               description: Dwelling identifier; UUID v4 is reported, but not guaranteed.
             adresse:
-              type: [object, 'null']
+              type: object
+              nullable: false
               description: >-
                 The integration accepts strings, integers or null for these
                 address components; the observation contains strings.
@@ -567,10 +584,14 @@ components:
       items: {$ref: '#/components/schemas/Pds'}
     Pds:
       type: object
+      required: [id]
       properties:
         id:
-          type: [string, integer, 'null']
-          description: OCEA PDS resource identifier; it is not the UUID PDS code. The client also accepts integers.
+          type: string
+          nullable: false
+          minLength: 1
+          pattern: '\S'
+          description: OCEA PDS resource identifier; it is not the UUID PDS code.
         code:
           type: [string, 'null']
           description: UUID v4 PDS code observed in PDS responses; the exhaustive format is not established.
@@ -589,13 +610,17 @@ components:
       items: {$ref: '#/components/schemas/Device'}
     Device:
       type: object
+      required: [pdsId]
       properties:
         id:
           type: [string, 'null']
           description: UUID v4 device identifier observed in matched device responses; the exhaustive format is not established.
         pdsId:
-          type: [string, integer, 'null']
-          description: The integration accepts a string, integer or null.
+          type: string
+          nullable: false
+          minLength: 1
+          pattern: '\S'
+          description: PDS identifier required to associate the device.
         numeroSerie:
           type: [string, 'null']
           description: The integration accepts a string or null for a matched device.
@@ -609,10 +634,12 @@ components:
             The complete server date format is unknown.
     DevicesRequest:
       type: object
+      required: [pdsIds]
       properties:
         pdsIds:
           type: array
-          items: {type: string}
+          nullable: false
+          items: {type: string, nullable: false, minLength: 1, pattern: '\S'}
     DashboardConsumptionList:
       type: array
       items: {$ref: '#/components/schemas/DashboardConsumption'}

@@ -256,11 +256,11 @@ def test_partial_response_types_preserve_client_variants(reference):
     schemas = spec["components"]["schemas"]
     expected = {
         "Pds": {
-            "id": {"string", "integer", "null"},
+            "id": {"string"},
             "fce": {"number", "null"},
         },
         "Device": {
-            "pdsId": {"string", "integer", "null"},
+            "pdsId": {"string"},
             "datePose": {"string", "null"},
         },
         "ConsumptionItem": {
@@ -272,9 +272,12 @@ def test_partial_response_types_preserve_client_variants(reference):
     }
     for name, fields in expected.items():
         schema = schemas[name]
-        assert not schema.get("required")
+        assert set(schema.get("required", [])) == (
+            {"id"} if name == "Pds" else {"pdsId"} if name == "Device" else set()
+        )
         for field, types in fields.items():
-            assert set(schema["properties"][field]["type"]) == types
+            actual = schema["properties"][field]["type"]
+            assert ({actual} if isinstance(actual, str) else set(actual)) == types
     assert "format" not in schemas["ConsumptionItem"]["properties"]["date"]
     assert "type" not in schemas["ConsumptionItem"]["properties"]["isEstimated"]
     assert schemas["Resident"]["properties"]["consentement"]["$ref"].endswith("/Consent")
@@ -302,6 +305,53 @@ def test_resource_identifier_formats(reference):
     assert "format" not in device["pdsId"]
     assert "format" not in spec["components"]["parameters"]["localId"]["schema"]
     assert "format" not in spec["components"]["parameters"]["pdsId"]["schema"]
+
+
+def test_required_identity_and_address_contracts(reference):
+    _, _, spec = reference
+    schemas = spec["components"]["schemas"]
+    resident = schemas["Resident"]
+    dwelling = schemas["Dwelling"]
+    required_fields = [
+        (resident, "resident", "object"),
+        (resident["properties"]["resident"], "id", "string"),
+        (resident["properties"]["occupations"]["items"], "logementId", "string"),
+        (dwelling, "local", "object"),
+        (dwelling["properties"]["local"], "id", "string"),
+        (dwelling["properties"]["local"], "adresse", "object"),
+        (schemas["Pds"], "id", "string"),
+        (schemas["Device"], "pdsId", "string"),
+    ]
+    for parent, key, expected_type in required_fields:
+        assert key in parent["required"]
+        field = parent["properties"][key]
+        assert field["type"] == expected_type
+        assert field["nullable"] is False
+        if expected_type == "string":
+            assert field["minLength"] == 1
+            assert field["pattern"] == r"\S"
+
+
+@pytest.mark.parametrize(
+    ("schema_name", "valid", "invalid"),
+    [
+        ("Resident", {"resident": {"id": "resident-id"}},
+         [{"resident": {}}, {"resident": {"id": None}},
+          {"resident": {"id": "resident-id"}, "occupations": [{}]}]),
+        ("Dwelling", {"local": {"id": "dwelling-id", "adresse": {}}},
+         [{"local": {"adresse": {}}}, {"local": {"id": "dwelling-id"}},
+          {"local": {"id": "dwelling-id", "adresse": None}}]),
+        ("Pds", {"id": "ID-796"}, [{}, {"id": None}, {"id": "  "}, {"id": 123}]),
+        ("Device", {"pdsId": "ID-796"},
+         [{}, {"pdsId": None}, {"pdsId": ""}, {"pdsId": 123}]),
+    ],
+)
+def test_schemas_reject_incomplete_business_identity(reference, schema_name, valid, invalid):
+    Draft202012Validator = pytest.importorskip("jsonschema").Draft202012Validator
+    schema = reference[2]["components"]["schemas"][schema_name]
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid(valid)
+    assert all(not validator.is_valid(value) for value in invalid)
 
 
 def test_observed_nested_resident_and_dwelling_shapes(reference):

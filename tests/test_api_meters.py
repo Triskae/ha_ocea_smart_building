@@ -291,9 +291,18 @@ async def test_one_client_targets_explicit_encoded_identifiers(aiohttp_server, m
         ("dashboard", [{"fluide": False}]),
         ("dashboard", [{"fluide": [], "valeur": 1}]),
         ("pds", [{"id": True}]),
+        ("pds", [{}]),
+        ("pds", [{"id": None}]),
+        ("pds", [{"id": ""}]),
+        ("pds", [{"id": "  "}]),
+        ("pds", [{"id": 123}]),
         ("pds", [{"fluide": False}]),
         ("devices", [{"pdsId": []}]),
         ("devices", [{"pdsId": True}]),
+        ("devices", [{}]),
+        ("devices", [{"pdsId": None}]),
+        ("devices", [{"pdsId": ""}]),
+        ("devices", [{"pdsId": 123}]),
         ("consumption", {"unite": []}),
         ("consumption", {"consommations": {}}),
         ("consumption", {"consommations": [None]}),
@@ -334,7 +343,7 @@ async def test_debug_shape_never_logs_unknown_keys_or_values(
     """Even nested unknown keys and known sensitive fields never expose account data."""
     async def handler(request):
         return web.json_response({
-            "resident": {"prenom": "secret-name", "secret-key": "secret-value"},
+            "resident": {"id": "resident-id", "prenom": "secret-name", "secret-key": "secret-value"},
             "occupations": [
                 {"logementId": "secret-local", "secret-nested": {"token": "secret-token"}}
             ],
@@ -435,7 +444,7 @@ async def test_debug_reports_safe_formats_without_logging_values(caplog):
     ("method", "response"),
     [
         ("dashboard", [{"fluide": "EauFroide", "valeur": "2,5", "extra": "private"}]),
-        ("pds", [{"id": None, "fluide": None, "fce": "unused"}]),
+        ("pds", [{"id": "pds-1", "fluide": None, "fce": "unused"}]),
         ("devices", [{"pdsId": "pds-1", "numeroSerie": {"unused": "value"}}]),
         ("consumption", {"unite": None, "consommations": [{"extra": "private"}]}),
     ],

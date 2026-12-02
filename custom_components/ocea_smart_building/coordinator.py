@@ -234,15 +234,15 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         pds_data = [
             item
             for item in await self.client.get_pds(self.local_id)
-            if item.id and item.fluid is not None and item.fluid in PDS_FLUID_METADATA
+            if item.fluid is not None and item.fluid in PDS_FLUID_METADATA
         ]
-        payload: OCEADevicesRequest = {"pdsIds": [str(item.id) for item in pds_data]}
+        payload: OCEADevicesRequest = {"pdsIds": [item.id for item in pds_data]}
         appareils = await self.client.get_appareils(payload)
         appareils_by_pds = {
-            str(item.pds_id): item for item in appareils if item.pds_id
+            item.pds_id: item for item in appareils
         }
         return {
-            str(item.id): item.as_meter(appareils_by_pds.get(str(item.id)))
+            item.id: item.as_meter(appareils_by_pds.get(item.id))
             for item in pds_data
         }
 

@@ -86,7 +86,7 @@ async def _server(aiohttp_server, monkeypatch, state):
             statuses = state.get("api_statuses", [])
             status = statuses.pop(0) if statuses else 200
             return web.json_response(
-                state.get("api_response", {"resident": {}, "occupations": []}),
+                state.get("api_response", {"resident": {"id": "resident-id"}, "occupations": []}),
                 status=status,
             )
         finally:
@@ -126,7 +126,7 @@ async def test_validate_credentials_preserves_b2c_flow(aiohttp_server, monkeypat
         client = _client(session)
         assert await client.validate_credentials() is None
         assert state.get("requests", []) == []
-        assert await client.get_resident() == OCEAResident(name="", dwellings=())
+        assert await client.get_resident() == OCEAResident(name="", dwellings=(), resident_id="resident-id")
         assert not session.closed
 
     assert state["login_path"].endswith("?tx=StateProperties=abc==&p=B2C_1A_SIGNUP_SIGNIN")
@@ -379,7 +379,10 @@ async def test_dwelling_and_pds_ids_are_escaped_in_paths(aiohttp_server, monkeyp
 
 async def test_dwelling_consumption_contract(aiohttp_server, monkeypatch):
     """Fetch advertised fluids and a dated aggregate using escaped path segments."""
-    state = {"api_response": {"fluidesRestitues": [{"fluide": "EauFroide"}]}}
+    state = {"api_response": {
+        "local": {"id": "local/one", "adresse": {}},
+        "fluidesRestitues": [{"fluide": "EauFroide"}],
+    }}
     await _server(aiohttp_server, monkeypatch, state)
     payload = {"debut": "2024-01-01", "fin": "2024-01-02", "granularity": "Day"}
     async with aiohttp.ClientSession() as session:
@@ -409,7 +412,7 @@ async def test_dwelling_consumption_contract(aiohttp_server, monkeypatch):
 )
 async def test_invalid_dwelling_fluids(aiohttp_server, monkeypatch, response):
     """Do not treat malformed fluid discovery as an empty dwelling."""
-    state = {"api_response": response}
+    state = {"api_response": {"local": {"id": "local", "adresse": {}}, **response}}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession() as session:
         client = _client(session)
@@ -425,7 +428,7 @@ async def test_dwelling_access_and_details(aiohttp_server, monkeypatch):
         client = _client(session)
         client._auth._access_token = "token-placeholder"
         await client.check_dwelling_access("other-local")
-        state["api_response"] = {"local": {"adresse": {
+        state["api_response"] = {"local": {"id": "other-local", "adresse": {
             "numeroRue": "9",
             "complement": "Unit B",
             "ville": "Example",
@@ -433,6 +436,7 @@ async def test_dwelling_access_and_details(aiohttp_server, monkeypatch):
             "pays": "Country",
         }}}
         assert await client.get_dwelling_details("other-local") == OCEADwellingDetails(
+            local_id="other-local",
             address=OCEAAddress(
                 street_number="9",
                 complement="Unit B",
@@ -445,6 +449,19 @@ async def test_dwelling_access_and_details(aiohttp_server, monkeypatch):
         "/api/v1/local/other-local/dashboard/consos",
         "/api/v1/local/other-local",
     ]
+
+
+@pytest.mark.parametrize("method", ["get_dwelling_details", "get_dwelling_fluids"])
+async def test_dwelling_response_identity_must_match_request(aiohttp_server, monkeypatch, method):
+    state = {"api_response": {
+        "local": {"id": "different", "adresse": {}}, "fluidesRestitues": []
+    }}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession() as session:
+        client = _client(session)
+        client._auth._access_token = "token-placeholder"
+        with pytest.raises(OCEAApiError, match="does not match"):
+            await getattr(client, method)("local")
 
 
 @pytest.mark.parametrize(
@@ -477,13 +494,13 @@ async def test_first_api_call_authenticates_when_token_is_missing(aiohttp_server
     state = {}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as session:
-        assert await _client(session).get_resident() == OCEAResident(name="", dwellings=())
+        assert await _client(session).get_resident() == OCEAResident(name="", dwellings=(), resident_id="resident-id")
     assert state["requests"][0][2] == "Bearer token-placeholder"
 
 
 async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch):
     state = {"api_response": {
-        "resident": {"prenom": "Synthetic"},
+        "resident": {"id": "resident-id", "prenom": "Synthetic"},
         "occupations": [{"logementId": "synthetic-dwelling"}],
     }}
     await _server(aiohttp_server, monkeypatch, state)
@@ -496,12 +513,14 @@ async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch)
 
 
 async def test_get_resident_rejects_invalid_occupation(aiohttp_server, monkeypatch):
-    state = {"api_response": {"occupations": [{"logementId": None}]}}
+    state = {"api_response": {
+        "resident": {"id": "resident-id"}, "occupations": [{"logementId": None}]
+    }}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession() as session:
         client = _client(session)
         client._auth._access_token = "token-placeholder"
-        with pytest.raises(OCEAApiError, match="Invalid dwelling identifier"):
+        with pytest.raises(OCEAApiError, match="dwelling identifier"):
             await client.get_resident()
 
 

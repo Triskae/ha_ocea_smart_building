@@ -20,6 +20,7 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
+    ConfigEntryState,
     ConfigSubentry,
 )
 from homeassistant.const import (
@@ -353,6 +354,50 @@ async def test_setup_rejects_different_resident_before_creating_entities(
         )
         await async_setup_entry(hass, entry)
     forward.assert_not_called()
+
+
+@pytest.mark.parametrize("data", [{}, {CONF_LOCAL_ID: ""}, {CONF_LOCAL_ID: 123}])
+async def test_setup_rejects_invalid_dwelling_id_before_creating_entities(
+    hass: HomeAssistant, data: dict
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=3, unique_id="resident-id",
+        data={CONF_EMAIL: "resident@example.com", CONF_PASSWORD: "synthetic"},
+        subentries_data=[{
+            "data": data, "subentry_type": SUBENTRY_TYPE_DWELLING,
+            "title": "Dwelling", "unique_id": None,
+        }],
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True) as client,
+        patch.object(hass.config_entries, "async_forward_entry_setups") as forward,
+        pytest.raises(ConfigEntryError, match="dwelling identifier"),
+    ):
+        client.return_value.get_resident.return_value = _RESIDENT
+        await async_setup_entry(hass, entry)
+    forward.assert_not_called()
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_setup_does_not_create_entities_when_pds_identity_is_invalid(
+    hass: HomeAssistant,
+) -> None:
+    entry = _account_entry()
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True) as client,
+        patch.object(hass.config_entries, "async_forward_entry_setups") as forward,
+    ):
+        client.return_value.get_resident.return_value = _RESIDENT
+        client.return_value.get_pds.side_effect = lambda _: [
+            OCEAPdsData.from_api({"fluide": "EauFroide"})
+        ]
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        client.return_value.get_pds.assert_awaited_once()
+    forward.assert_not_called()
+    assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
 
 
 @pytest.mark.parametrize("existing_id", [None, "established-id"])

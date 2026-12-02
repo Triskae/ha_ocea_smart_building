@@ -153,7 +153,10 @@ class OCEAApiClient:
         """Get and validate the details of an accessible dwelling."""
         path_id = quote(local_id, safe="")
         result = await self._api_request("GET", f"/api/v1/local/{path_id}", diagnostic="dwelling")
-        return OCEADwellingDetails.from_api(_object_response(result))
+        details = OCEADwellingDetails.from_api(_object_response(result))
+        if details.local_id != local_id:
+            raise OCEAApiError("Dwelling identifier does not match request")
+        return details
 
     async def get_dwelling_fluids(self, local_id: str) -> list[str]:
         """Get the fluids advertised for a dwelling."""
@@ -162,6 +165,9 @@ class OCEAApiClient:
                 "GET", f"/api/v1/local/{quote(local_id, safe='')}", diagnostic="dwelling"
             )
         )
+        details = OCEADwellingDetails.from_api(result)
+        if details.local_id != local_id:
+            raise OCEAApiError("Dwelling identifier does not match request")
         return list(OCEADwellingFluids.from_api(result).fluids)
 
     async def get_pds(self, local_id: str) -> list[OCEAPdsData]:

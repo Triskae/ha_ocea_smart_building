@@ -10,13 +10,18 @@ in a fixture is not an observation of the original value.
 ## Types supported by the integration
 
 The schemas describe partial client-side expectations, not an exhaustive
-guarantee about server responses. Properties remain optional; accepting `null`
+guarantee about server responses. Unrequired properties remain optional; accepting `null`
 in a schema records a supported or tolerated form, not proof it is always sent.
-The integration accepts string, integer or null PDS identifiers and device
+The integration requires nonempty string PDS identifiers and device
 `pdsId` values. For supported PDS and matched devices, it accepts string or
 null metadata and numeric or null coefficients. The consumption-item
 `consentement` is boolean or null; resident and dwelling `consentement` are
 separate objects in portal use.
+
+The resident endpoint supplies dwelling references via occupations, not
+complete dwelling records. The separate dwelling response must contain its
+matching identifier and a non-null address object; address components may
+still be absent or null.
 
 ## Identifiers
 
@@ -24,8 +29,8 @@ separate objects in portal use.
 | --- | --- | --- |
 | `resident.id` | Resident account | UUID v4 observed, but any nonempty string is accepted for the account ConfigEntry unique ID. UUID v4 values remain canonicalized for compatibility. Stability across email changes is an operational assumption, not proven by a capture. |
 | `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; not used by the integration. |
-| `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | UUID v4 convention reported; `logementId` is the dwelling key used for subentries, API calls and private-cache keys. |
-| PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Not a UUID; distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. The client also accepts integers. |
+| `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | Nonempty strings required; `local.id` must match the request and its address must be present. `logementId` is used for subentries, API calls and private-cache keys. |
+| PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Required nonempty strings, distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. |
 | PDS `code` | Measurement-point code | UUID v4 confirmed in the observation; a universal v4 contract is not established. Retained as metadata, not used in place of PDS `id`. |
 | Device `id` | Equipment | UUID v4 observed; retained as meter metadata, not used as a PDS or Home Assistant device ID. |
 | Device `numeroSerie` | Equipment serial number | String, not an OCEA resource ID; used for display, not entity identity. |

@@ -569,7 +569,7 @@ def main(args: argparse.Namespace) -> int:
         if not isinstance(occupations, list) or not occupations or not isinstance(occupations[0], dict):
             raise OCEACliError("No valid occupation found for this account")
         local_id = occupations[0].get("logementId")
-        if not isinstance(local_id, (str, int)) or isinstance(local_id, bool) or not str(local_id):
+        if not isinstance(local_id, str) or not local_id.strip():
             raise OCEACliError("No dwelling identifier in the first occupation")
         local_id = str(local_id)
         if len(occupations) > 1:
@@ -641,7 +641,7 @@ def main(args: argparse.Namespace) -> int:
                 failed = True
                 continue
             pds_id = pds.get("id")
-            if not isinstance(pds_id, (str, int)) or isinstance(pds_id, bool) or not str(pds_id):
+            if not isinstance(pds_id, str) or not pds_id.strip():
                 log.error("PDS %d: missing identifier", index)
                 failed = True
                 continue
