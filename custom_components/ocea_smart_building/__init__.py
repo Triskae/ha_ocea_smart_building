@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timedelta
 from types import MappingProxyType
 
 from aiohttp import ClientError, CookieJar
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -19,10 +20,12 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.event import async_call_later
 
 from .const import (
     CONF_KNOWN_LOCAL_IDS,
     CONF_LOCAL_ID,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     LEGACY_TRANSITION_KEY,
     SUBENTRY_TYPE_DWELLING,
@@ -36,10 +39,10 @@ from .coordinator import (
 )
 from .history import OCEAHistoryManager, history_storage_key, history_store
 from .ocea import (
-    Dwelling,
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
+    OCEADwelling,
     OCEAResidentIdentityError,
 )
 
@@ -258,7 +261,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         session.detach()
         raise
     dwellings: dict[str, OCEADwellingRuntime] = {}
-    known_dwellings: dict[str, Dwelling] = {}
+    known_dwellings: dict[str, OCEADwelling] = {}
     try:
         for subentry in entry.subentries.values():
             local_id = subentry.data.get(CONF_LOCAL_ID)
@@ -299,12 +302,42 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
             raise error
 
     try:
+        retry_discovery = False
+        configured_ids = {
+            subentry.data[CONF_LOCAL_ID] for subentry in entry.subentries.values()
+        }
+        for reference in resident.dwellings:
+            try:
+                details = await client.get_dwelling_details(reference.local_id)
+                known_dwellings[reference.local_id] = OCEADwelling.from_sources(
+                    reference, details
+                )
+            except OCEAAuthError as err:
+                raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
+            except OCEAApiError as err:
+                if err.status == 401:
+                    raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
+                if err.status != 403 or reference.local_id in configured_ids:
+                    retry_discovery = True
+                    _LOGGER.warning("Unable to load an OCEA dwelling; discovery will be retried")
+                else:
+                    _LOGGER.debug("An unconfigured OCEA dwelling is inaccessible")
+            except (ClientError, TimeoutError):
+                retry_discovery = True
+                _LOGGER.warning("Unable to load an OCEA dwelling; discovery will be retried")
+
         initialized = 0
         for subentry_id, subentry in entry.subentries.items():
             local_id = subentry.data[CONF_LOCAL_ID]
-            coordinator = OCEADataUpdateCoordinator(
-                hass, client, entry, local_id, known_dwellings
-            )
+            model = known_dwellings.get(local_id)
+            if model is None:
+                retry_discovery = True
+                _LOGGER.warning(
+                    "Unable to initialize OCEA dwelling %s; it will remain unavailable",
+                    subentry_id,
+                )
+                continue
+            coordinator = OCEADataUpdateCoordinator(hass, client, entry, model)
             try:
                 await coordinator.async_config_entry_first_refresh()
             except ConfigEntryNotReady:
@@ -322,16 +355,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
                 history_storage_key(local_id),
             )
             dwellings[subentry_id] = OCEADwellingRuntime(
-                subentry_id, local_id, coordinator, history
+                subentry_id, model, coordinator, history
             )
 
-        if dwellings and not initialized:
+        if entry.subentries and not initialized:
             raise ConfigEntryNotReady("No OCEA dwelling could be initialized")
         entry.runtime_data = OCEAAccountRuntime(session, client, dwellings, known_dwellings)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         for dwelling in dwellings.values():
             dwelling.history.async_start()
         entry.async_on_unload(stop_runtime)
+        if retry_discovery:
+            @callback
+            def retry_dwelling_discovery(_now: datetime) -> None:
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+            entry.async_on_unload(
+                async_call_later(
+                    hass, timedelta(seconds=DEFAULT_SCAN_INTERVAL), retry_dwelling_discovery
+                )
+            )
     except BaseException:
         for dwelling in dwellings.values():
             await dwelling.history.async_stop()

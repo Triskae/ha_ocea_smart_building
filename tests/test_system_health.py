@@ -27,6 +27,7 @@ from custom_components.ocea_smart_building.coordinator import (
 from custom_components.ocea_smart_building.ocea import OCEAMeter, OCEAPds
 from custom_components.ocea_smart_building.ocea.models import (
     OCEAConsumptionSeries,
+    OCEADwellingReference,
     OCEAPdsData,
     OCEAResident,
 )
@@ -34,7 +35,7 @@ from custom_components.ocea_smart_building.system_health import (
     async_register,
     system_health_info,
 )
-from tests.dwelling_helpers import dwelling_details
+from tests.dwelling_helpers import dwelling_details, dwelling_model
 
 
 def test_system_health_info_labels_are_translated() -> None:
@@ -72,18 +73,23 @@ def test_async_register_registers_info_callback() -> None:
 
 def _runtime(*coordinators: Mock) -> OCEAAccountRuntime:
     """Build account runtime data for health reporting tests."""
+    known = {
+        f"local-{index}": dwelling_model(f"local-{index}")
+        for index in range(1, len(coordinators) + 1)
+    }
     return OCEAAccountRuntime(
         session=Mock(),
         client=Mock(),
         dwellings={
             f"subentry-{index}": OCEADwellingRuntime(
                 subentry_id=f"subentry-{index}",
-                local_id=f"local-{index}",
+                dwelling=known[f"local-{index}"],
                 coordinator=coordinator,
                 history=Mock(),
             )
             for index, coordinator in enumerate(coordinators, 1)
         },
+        known_dwellings=known,
     )
 
 
@@ -300,7 +306,10 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
             return_value="ok",
         ),
     ):
-        client.return_value.get_resident.return_value = OCEAResident(name="", dwellings=(), resident_id="resident-id")
+        client.return_value.get_resident.return_value = OCEAResident(
+            name="", dwellings=(OCEADwellingReference("local-123", ()),),
+            resident_id="resident-id",
+        )
         client.return_value.get_dwelling_details.side_effect = dwelling_details
         client.return_value.get_pds.return_value = [
             OCEAPdsData.from_api({"id": "pds-1", "fluide": "EauFroide"})

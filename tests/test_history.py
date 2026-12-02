@@ -68,7 +68,7 @@ from custom_components.ocea_smart_building.ocea.models import (
     OCEADeviceData,
     OCEAPdsData,
 )
-from tests.dwelling_helpers import dwelling_details
+from tests.dwelling_helpers import dwelling_details, dwelling_model
 
 
 @pytest.fixture(autouse=True)
@@ -111,7 +111,7 @@ def _coordinator(
         hass,
         client,
         entry,
-        local_id=entry.data[CONF_LOCAL_ID],
+        dwelling=dwelling_model(entry.data[CONF_LOCAL_ID]),
     )
 
 

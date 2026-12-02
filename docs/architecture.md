@@ -96,25 +96,26 @@ not represent a complete server schema. The address model formats its available
 components for display; the config flow supplies a translated fallback when the
 address is empty.
 
-A dwelling is represented by the immutable `Dwelling` model in `ocea/models.py`,
+A dwelling is represented by the immutable `OCEADwelling` model in `ocea/models.py`,
 identified by its required `local_id` (any nonempty OCEA string) and holding its
 required, non-null `address` and the resident's occupations when known. It is
 built from the resident's dwelling reference (occupations) and the dwelling
 details (address, with `local.id` checked against the requested ID).
-`Address.display_name` is the single formatter of address components;
-`Dwelling.display_name` delegates to it. No building, floor, door, staircase or
+`OCEAAddress.display_name` is the single formatter of address components;
+`OCEADwelling.display_name` delegates to it. No building, floor, door, staircase or
 lot field is documented or observed, so none is modelled or shown. When the name
 is empty, only the Home Assistant layer supplies a translated fallback; the
 `local_id` is never used as a visible name.
 
 Three collections are kept distinct. The dwellings known to the API are
-`dict[str, Dwelling]` keyed by `local_id`: the config flow builds it from the
-accessible dwellings to offer choices, and the account runtime's
-`known_dwellings` is filled by each dwelling coordinator on discovery. Configured
+`dict[str, OCEADwelling]` keyed by `local_id`: the config flow builds it from the
+accessible dwellings to offer choices, and account setup merges resident references
+and dwelling details into the account runtime's `known_dwellings`. Configured
 dwellings are the account's subentries, keyed by `subentry_id`. Each
-`OCEADwellingRuntime` (also keyed by `subentry_id`) owns only the coordinator and
-history manager; its `dwelling` property returns the model from the shared
-collection by `local_id`, so business data is never copied into the runtime.
+`OCEADwellingRuntime` (also keyed by `subentry_id`) references the same model as
+its coordinator and owns its history manager; business data is never copied.
+If details for a dwelling are unavailable, it has no runtime until discovery
+succeeds on a scheduled account reload; other dwellings remain usable.
 
 For dated consumption items, the client distinguishes generic, water and RFC
 responses using `type`; only the water variant declares `fuiteEstimee`.

@@ -605,7 +605,7 @@ class OCEADwellingDetails:
 
 
 @dataclass(frozen=True, slots=True)
-class Dwelling:
+class OCEADwelling:
     """A dwelling identified by its OCEA local ID, merged from all endpoints.
 
     Only attributes present in observed or documented OCEA responses are kept;
@@ -614,7 +614,7 @@ class Dwelling:
 
     local_id: str
     address: OCEAAddress
-    occupations: tuple[OCEAOccupation, ...] = ()
+    occupations: tuple[OCEAOccupation, ...]
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -627,16 +627,11 @@ class Dwelling:
     @classmethod
     def from_sources(
         cls, reference: OCEADwellingReference, details: OCEADwellingDetails
-    ) -> Dwelling:
+    ) -> OCEADwelling:
         """Merge the resident reference with the dwelling details."""
         if reference.local_id != details.local_id:
             raise OCEAApiError("Dwelling identifier does not match reference")
         return cls(reference.local_id, details.address, reference.occupations)
-
-    @classmethod
-    def from_details(cls, details: OCEADwellingDetails) -> Dwelling:
-        """Build a dwelling when no resident occupations are known."""
-        return cls(details.local_id, details.address)
 
     @property
     def display_name(self) -> str:

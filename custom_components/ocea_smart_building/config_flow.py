@@ -37,10 +37,10 @@ from .const import (
     UA,
 )
 from .ocea import (
-    Dwelling,
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
+    OCEADwelling,
     OCEADwellingReference,
     OCEAResident,
     OCEAResidentIdentityError,
@@ -76,9 +76,9 @@ async def _accessible_dwellings(
 
 async def _known_dwellings(
     client: OCEAApiClient, dwellings: list[OCEADwellingReference]
-) -> dict[str, Dwelling]:
+) -> dict[str, OCEADwelling]:
     """Build the complete dwellings accessible to the resident, keyed by local ID."""
-    known: dict[str, Dwelling] = {}
+    known: dict[str, OCEADwelling] = {}
     for reference in dwellings:
         try:
             details = await client.get_dwelling_details(reference.local_id)
@@ -86,12 +86,12 @@ async def _known_dwellings(
             if err.status != 403:
                 raise
         else:
-            known[reference.local_id] = Dwelling.from_sources(reference, details)
+            known[reference.local_id] = OCEADwelling.from_sources(reference, details)
     return known
 
 
 async def _dwelling_choices(
-    hass: HomeAssistant, known: dict[str, Dwelling]
+    hass: HomeAssistant, known: dict[str, OCEADwelling]
 ) -> dict[str, _DwellingChoice]:
     """Present each known dwelling once, keyed by local ID."""
     if not known:

@@ -34,16 +34,20 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, SystemHealthValue
         for entry in entries
         for dwelling in entry.runtime_data.dwellings.values()
     ]
-    if dwellings:
-        info["last_update_success"] = all(
+    missing_dwellings = sum(
+        len(entry.subentries.keys() - entry.runtime_data.dwellings.keys())
+        for entry in entries
+    )
+    if dwellings or missing_dwellings:
+        info["last_update_success"] = not missing_dwellings and all(
             dwelling.coordinator.last_update_success for dwelling in dwellings
         )
-        info["dwelling_count"] = len(dwellings)
+        info["dwelling_count"] = len(dwellings) + missing_dwellings
         available_dwellings = sum(
             dwelling.coordinator.last_update_success for dwelling in dwellings
         )
         info["dwellings_available"] = available_dwellings
-        info["dwellings_unavailable"] = len(dwellings) - available_dwellings
+        info["dwellings_unavailable"] = len(dwellings) + missing_dwellings - available_dwellings
 
         data_dwellings = [
             dwelling for dwelling in dwellings if dwelling.coordinator.data is not None

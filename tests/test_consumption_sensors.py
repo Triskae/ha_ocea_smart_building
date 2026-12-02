@@ -27,11 +27,11 @@ from custom_components.ocea_smart_building.coordinator import (
     _current_month_payload,
 )
 from custom_components.ocea_smart_building.ocea import (
-    Dwelling,
     OCEAAddress,
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
+    OCEADwelling,
     OCEAMeter,
 )
 from custom_components.ocea_smart_building.ocea.models import (
@@ -44,14 +44,14 @@ from custom_components.ocea_smart_building.sensor import (
     SENSOR_TYPES,
     OCEAMeterSensor,
 )
-from tests.dwelling_helpers import dwelling_details
+from tests.dwelling_helpers import dwelling_details, dwelling_model
 
 
 def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator:
     """Create a coordinator bound to an actual config entry."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
     entry.add_to_hass(hass)
-    coordinator = OCEADataUpdateCoordinator(hass, client, entry, local_id="local-123")
+    coordinator = OCEADataUpdateCoordinator(hass, client, entry, dwelling_model("local-123"))
     assert coordinator.config_entry is entry
     return coordinator
 
@@ -170,7 +170,7 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "entry-local"})
     entry.add_to_hass(hass)
     coordinator = OCEADataUpdateCoordinator(
-        hass, client, entry, local_id="injected-local"
+        hass, client, entry, dwelling_model("injected-local")
     )
 
     await coordinator._async_setup()
@@ -629,8 +629,8 @@ async def test_coordinator_setup_maps_auth_error_to_reauth(
         await coordinator._async_setup()
 
 
-async def test_coordinator_resolves_its_dwelling_by_local_id(hass: HomeAssistant) -> None:
-    """The coordinator fills and reads the shared collection keyed by local ID."""
+async def test_coordinator_uses_resolved_dwelling(hass: HomeAssistant) -> None:
+    """The coordinator never discovers or reconstructs its dwelling."""
     client = AsyncMock(spec=OCEAApiClient)
     client.get_dwelling_details.side_effect = dwelling_details
     client.get_pds.return_value = []
@@ -638,17 +638,12 @@ async def test_coordinator_resolves_its_dwelling_by_local_id(hass: HomeAssistant
     client.get_consumptions.return_value = []
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
     entry.add_to_hass(hass)
-    other = Dwelling("known-only", OCEAAddress())
-    known = {"known-only": other}
-    coordinator = OCEADataUpdateCoordinator(hass, client, entry, "local-123", known)
-
-    with pytest.raises(OCEAApiError):
-        _ = coordinator.dwelling
+    dwelling = OCEADwelling("local-123", OCEAAddress(city="Paris"), ())
+    coordinator = OCEADataUpdateCoordinator(hass, client, entry, dwelling)
     await coordinator._async_setup()
     await coordinator._async_update_data()
 
-    assert coordinator.dwelling is known["local-123"]
-    assert known["known-only"] is other
-    client.get_dwelling_details.assert_awaited_once_with("local-123")
-    runtime = OCEADwellingRuntime("sub", "local-123", coordinator, Mock())
-    assert runtime.dwelling is known["local-123"]
+    assert coordinator.dwelling is dwelling
+    client.get_dwelling_details.assert_not_awaited()
+    runtime = OCEADwellingRuntime("sub", dwelling, coordinator, Mock())
+    assert runtime.dwelling is dwelling
