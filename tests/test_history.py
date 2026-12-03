@@ -59,6 +59,7 @@ from custom_components.ocea_smart_building.history import (
 from custom_components.ocea_smart_building.ocea import (
     OCEAApiClient,
     OCEAApiError,
+    OCEAAuthError,
     OCEAMeter,
     OCEAResident,
 )
@@ -1312,6 +1313,81 @@ def test_invalid_partial_series_is_not_reused_for_history() -> None:
     assert reading.daily_consumptions is None
 
 
+@pytest.mark.parametrize("stage", ["discovery", "reading"])
+async def test_history_authentication_failure_starts_account_reauth(
+    hass: HomeAssistant, stage: str
+) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
+        "occupations": [{
+            "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
+        }],
+    })
+    client.get_dwelling_fluids.return_value = []
+    meter = _meter()
+    coordinator = _coordinator(hass, client, entry)
+    coordinator.async_set_updated_data(OCEAData(
+        totals={}, meters={meter.identifier: OCEAMeterReading(meter, None, None)}
+    ))
+    if stage == "discovery":
+        client.get_resident.side_effect = OCEAAuthError("authentication failed")
+    else:
+        client.get_pds_consumption.side_effect = OCEAAuthError("authentication failed")
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    with (
+        patch.object(type(entry), "async_start_reauth_if_available") as reauth,
+        patch(
+            "custom_components.ocea_smart_building.history.dt_util.now",
+            return_value=datetime(2024, 3, 12, tzinfo=UTC),
+        ),
+    ):
+        await manager._async_sync()
+    reauth.assert_called_once_with(hass)
+
+
+async def test_partial_history_response_does_not_advance_cursor(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
+        "occupations": [{
+            "logementId": "local", "dateDebut": "2024-01-01T00:00:00Z", "dateFin": None
+        }],
+    })
+    client.get_dwelling_fluids.return_value = []
+    series = OCEAConsumptionSeries.from_api({
+        "unite": "m3",
+        "consommations": [
+            {"date": "2024-01-03", "valeur": 0.2},
+            {"date": "2024-01-04", "valeur": 0.3, "consentement": "invalid"},
+        ],
+    })
+    assert not series.complete and len(series.items) == 1
+    client.get_pds_consumption.return_value = series
+    meter = _meter()
+    coordinator = _coordinator(hass, client, entry)
+    coordinator.async_set_updated_data(OCEAData(
+        totals={}, meters={meter.identifier: OCEAMeterReading(meter, None, None)}
+    ))
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    with (
+        patch(
+            "custom_components.ocea_smart_building.history.dt_util.now",
+            return_value=datetime(2024, 3, 12, tzinfo=UTC),
+        ),
+        patch("custom_components.ocea_smart_building.history.async_add_external_statistics") as add,
+    ):
+        await manager._async_sync()
+    history = manager._histories[_meter_statistic_id("local", meter)]
+    assert history.cursor == date(2024, 1, 3)
+    assert not history.days
+    add.assert_not_called()
+
+
 def test_daily_statistics_use_ocea_time_zone_across_dst() -> None:
     records = _daily_statistics(
         date(2024, 3, 30),
@@ -1803,6 +1879,10 @@ async def test_history_response_wins_over_stale_current_month_reading(
         {"unite": "kWh", "consommations": [
             {"date": "2024-03-10", "valeur": 1},
             {"date": "2024-03-10", "valeur": 2},
+        ]},
+        {"unite": "kWh", "consommations": [
+            {"date": "2024-03-10", "valeur": 1},
+            {"date": "2024-03-11", "valeur": 2, "consentement": "invalid"},
         ]},
     ],
 )

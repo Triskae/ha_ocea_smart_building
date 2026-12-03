@@ -628,7 +628,13 @@ class OCEAHistoryManager:
             self._set_global_retry(now)
             _LOGGER.warning("Unable to synchronize OCEA consumption history: %s", err)
             return
-        except (OCEAAuthError, ClientError, TimeoutError, OSError):
+        except OCEAAuthError:
+            if self.coordinator.config_entry:
+                self.coordinator.config_entry.async_start_reauth_if_available(self.hass)
+            self._set_global_retry(now)
+            _LOGGER.warning("Unable to authenticate while synchronizing OCEA history")
+            return
+        except (ClientError, TimeoutError, OSError):
             self._set_global_retry(now)
             _LOGGER.warning("Unable to synchronize OCEA consumption history")
             return
@@ -689,6 +695,8 @@ class OCEAHistoryManager:
             else:
                 raise error
         if authentication_failed:
+            if self.coordinator.config_entry:
+                self.coordinator.config_entry.async_start_reauth_if_available(self.hass)
             self._set_global_retry(now)
             return
 

@@ -397,10 +397,10 @@ def test_required_identifiers_are_rejected(value: object) -> None:
         OCEAResident.from_api({"resident": {"id": value}})
     with pytest.raises(OCEAResidentIdentityError):
         OCEAResident(name="", dwellings=(), id=value)  # type: ignore[arg-type]
-    with pytest.raises(OCEAApiError):
-        OCEAResident.from_api({
-            "resident": {"id": "resident"}, "occupations": [{"logementId": value}]
-        })
+    resident = OCEAResident.from_api({
+        "resident": {"id": "resident"}, "occupations": [{"logementId": value}]
+    })
+    assert not resident.dwellings
     with pytest.raises(OCEAApiError):
         OCEADwellingDetails.from_api({"local": {"id": value, "adresse": {}}})
     with pytest.raises(OCEAApiError):
@@ -414,8 +414,9 @@ def test_required_identifiers_are_rejected(value: object) -> None:
 def test_absent_required_identifiers_and_direct_entity_models_fail() -> None:
     with pytest.raises(OCEAResidentIdentityError):
         OCEAResident.from_api({})
-    with pytest.raises(OCEAApiError):
-        OCEAResident.from_api({"resident": {"id": "resident"}, "occupations": [{}]})
+    assert not OCEAResident.from_api(
+        {"resident": {"id": "resident"}, "occupations": [{}]}
+    ).dwellings
     with pytest.raises(OCEAApiError):
         OCEADwellingDetails.from_api({"local": {"adresse": {}}})
     with pytest.raises(OCEAApiError):
@@ -528,7 +529,7 @@ def test_dwelling_display_name_with_localized_labels_and_missing_address() -> No
 
 
 @pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
-@pytest.mark.parametrize("value", [1, True, [], {}])
+@pytest.mark.parametrize("value", [None, 1, True, [], {}])
 def test_dwelling_location_rejects_non_string_values(key: str, value: object) -> None:
     with pytest.raises(OCEAApiError, match=f"Invalid dwelling field: {key}"):
         OCEADwellingDetails.from_api({
@@ -536,10 +537,10 @@ def test_dwelling_location_rejects_non_string_values(key: str, value: object) ->
         })
 
 
-def test_dwelling_location_preserves_empty_null_and_missing_values() -> None:
+def test_dwelling_location_preserves_empty_and_missing_values() -> None:
     reference = OCEADwellingReference("local", ())
     details = OCEADwellingDetails.from_api({
-        "local": {"id": "local", "adresse": {}, "batiment": "", "etage": None}
+        "local": {"id": "local", "adresse": {}, "batiment": ""}
     })
     dwelling = OCEADwelling.from_sources(reference, details)
     assert (dwelling.building, dwelling.floor, dwelling.door_number) == ("", None, None)
@@ -582,7 +583,9 @@ def test_invalid_technical_identifier_is_not_silently_discarded() -> None:
 
 
 def test_optional_meter_identifiers_reject_invalid_supplied_device_id() -> None:
-    assert OCEAPds.from_api({"id": "ID-796", "code": ""}).code == ""
+    with pytest.raises(OCEAApiError):
+        OCEAPds.from_api({"id": "ID-796", "code": ""})
+    assert OCEAPds.from_api({"id": "ID-796", "code": " code "}).code == " code "
     with pytest.raises(OCEAApiError):
         OCEAMeter.from_api({"id": "ID-796"}, {"id": "", "pdsId": "ID-796"})
 
@@ -611,9 +614,6 @@ def test_resident_deduplicates_and_does_not_infer_conflicting_statuses() -> None
         {"resident": []},
         {"resident": {"prenom": 12}},
         {"occupations": {}},
-        {"occupations": [None]},
-        {"occupations": [{"logementId": ""}]},
-        {"occupations": [{"logementId": 2}]},
     ],
 )
 def test_invalid_resident_fields_raise(data: dict[str, object]) -> None:
@@ -627,7 +627,7 @@ def test_invalid_resident_fields_raise(data: dict[str, object]) -> None:
         ({"local": {"id": "local", "adresse": {}}}, OCEAAddress()),
         (
             {"local": {"id": "local", "adresse": {
-                "numeroRue": 7,
+                "numeroRue": "7",
                 "complement": " Unit A ",
                 "ville": "Example",
                 "codePostal": "12345",
@@ -647,6 +647,21 @@ def test_dwelling_address(data: dict[str, object], expected: OCEAAddress) -> Non
     assert OCEADwellingDetails.from_api(data) == OCEADwellingDetails(
         id="local", address=expected
     )
+
+
+@pytest.mark.parametrize("key", ["numeroRue", "complement", "codePostal", "ville", "pays"])
+@pytest.mark.parametrize("value", [None, 7, True, [], {}])
+def test_dwelling_address_rejects_non_string_fields(key: str, value: object) -> None:
+    with pytest.raises(OCEAApiError):
+        OCEADwellingDetails.from_api({"local": {"id": "local", "adresse": {key: value}}})
+
+
+def test_invalid_occupations_do_not_hide_valid_dwellings() -> None:
+    resident = OCEAResident.from_api({
+        "resident": {"id": "resident"},
+        "occupations": [None, {"logementId": ""}, {"logementId": "local"}],
+    })
+    assert [dwelling.id for dwelling in resident.dwellings] == ["local"]
 
 
 @pytest.mark.parametrize(

@@ -14,5 +14,9 @@ class OCEAApiError(Exception):
         self.status = status
 
 
-class OCEAResidentIdentityError(OCEAApiError):
+class OCEADataError(OCEAApiError):
+    """The API returned data that cannot be interpreted safely."""
+
+
+class OCEAResidentIdentityError(OCEADataError):
     """The resident response cannot establish a valid account identity."""

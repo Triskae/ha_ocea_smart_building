@@ -10,23 +10,23 @@ in a fixture is not an observation of the original value.
 ## Types supported by the integration
 
 The schemas describe partial client-side expectations, not an exhaustive
-guarantee about server responses. Unrequired properties remain optional; accepting `null`
+guarantee about server responses. unrequired properties remain optional; accepting `null`
 in a schema records a supported or tolerated form, not proof it is always sent.
 The integration requires nonempty string PDS identifiers and device
-`pdsId` values. For supported PDS and matched devices, it accepts string or
-null metadata and numeric or null coefficients. The consumption-item
+`pdsId` values. For supported PDS and matched devices, other metadata may
+accept strings or null, and coefficients accept numbers or null. The consumption-item
 `consentement` is boolean or null; resident and dwelling `consentement` are
 separate objects in portal use.
 
 The resident endpoint supplies dwelling references via occupations, not
 complete dwelling records. The separate dwelling response must contain its
 matching identifier and a non-null address object; address components may
-still be absent or null.
+be absent, but must be strings when present.
 
 The integration merges both responses into an `OCEADwelling` model whose `id`
 is the OCEA `local_id`, holding the address, occupations and optional building,
-floor and door designations. These designations accept strings or null; the
-observation contains strings. Names include the available designations with
+floor and door designations. These designations may be absent and must be
+strings when present; the observation contains strings. Names include the available designations with
 localized labels and a translated fallback when the address yields no text.
 
 ## Identifiers
@@ -37,8 +37,8 @@ localized labels and a translated fallback when the address yields no text.
 | `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; not used by the integration. |
 | `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | Nonempty strings required; `local.id` must match the request and its address must be present. `logementId` is used for subentries, API calls and private-cache keys. |
 | PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Required nonempty strings, distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. |
-| PDS `code` | Measurement-point code | UUID v4 confirmed in the observation; a universal v4 contract is not established. Retained as metadata, not used in place of PDS `id`. |
-| Device `id` | Equipment | UUID v4 observed; retained as meter metadata, not used as a PDS or Home Assistant device ID. |
+| PDS `code` | Measurement-point code | UUID v4 confirmed in the observation; a universal v4 contract is not established. Optional, but a nonempty string when present. Retained as metadata, not used in place of PDS `id`. |
+| Device `id` | Equipment | UUID v4 observed; optional, but a nonempty string when present. Retained as meter metadata, not used as a PDS or Home Assistant device ID. |
 | Device `numeroSerie` | Equipment serial number | String, not an OCEA resource ID; used for display, not entity identity. |
 | `{codeSite}` | Site code | String; format and relationship to other IDs are not established. Not used by the integration. |
 | Resident response `codeClient` | Client code | Type and semantics not established; not used by the integration. |
@@ -56,7 +56,8 @@ a boolean validity flag and string source and update date. They also show
 address components as strings, notification settings as booleans, and PDS
 locations as strings. These are forms in an anonymized account-specific
 capture, not proof of exhaustive types, presence or nullability. The
-integration additionally accepts integers for address components. Dates may
+integration rejects other types and null for the observed address and location
+components when present. Dates may
 have been replaced or altered during anonymization; no specific server date
 format is inferred from them.
 

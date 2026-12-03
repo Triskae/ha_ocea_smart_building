@@ -35,6 +35,7 @@ from custom_components.ocea_smart_building.ocea import (
     OCEAAddress,
     OCEAApiError,
     OCEAAuthError,
+    OCEADataError,
     OCEADwellingDetails,
     OCEADwellingReference,
     OCEAResident,
@@ -1689,12 +1690,24 @@ async def test_known_dwellings_are_keyed_by_local_id_and_titled_by_model(
     assert await _dwelling_choices(hass, {}) == {}
 
 
-async def test_known_dwellings_reject_mismatching_details() -> None:
+async def test_known_dwellings_isolate_mismatching_details() -> None:
     client = AsyncMock()
     client.get_dwelling_details.return_value = OCEADwellingDetails("other", OCEAAddress())
 
-    with pytest.raises(OCEAApiError):
-        await _known_dwellings(client, [OCEADwellingReference("requested", ())])
+    assert await _known_dwellings(client, [OCEADwellingReference("requested", ())]) == {}
+
+
+async def test_known_dwellings_keep_valid_after_invalid_and_propagate_auth() -> None:
+    client = AsyncMock()
+    references = [OCEADwellingReference(local_id, ()) for local_id in ("a", "b")]
+    client.get_dwelling_details.side_effect = [
+        OCEADataError("invalid details"),
+        OCEADwellingDetails("b", OCEAAddress()),
+    ]
+    assert list(await _known_dwellings(client, references)) == ["b"]
+    client.get_dwelling_details.side_effect = OCEAAuthError("authentication failed")
+    with pytest.raises(OCEAAuthError):
+        await _known_dwellings(client, references)
 
 
 def test_config_flow_does_not_format_addresses() -> None:

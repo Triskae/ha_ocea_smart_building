@@ -1,7 +1,12 @@
 """OCEA resident API client and data models."""
 
 from .client import OCEAApiClient
-from .exceptions import OCEAApiError, OCEAAuthError, OCEAResidentIdentityError
+from .exceptions import (
+    OCEAApiError,
+    OCEAAuthError,
+    OCEADataError,
+    OCEAResidentIdentityError,
+)
 from .models import (
     OccupationStatus,
     OCEAAddress,
@@ -18,6 +23,7 @@ __all__ = [
     "OCEAApiClient",
     "OCEAApiError",
     "OCEAAuthError",
+    "OCEADataError",
     "OCEADwelling",
     "OCEADwellingDetails",
     "OCEADwellingReference",

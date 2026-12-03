@@ -40,6 +40,7 @@ from .ocea import (
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
+    OCEADataError,
     OCEADwelling,
     OCEADwellingReference,
     OCEAResident,
@@ -66,9 +67,16 @@ async def _accessible_dwellings(
     for dwelling in dwellings:
         try:
             await client.check_dwelling_access(dwelling.id)
+        except OCEADataError:
+            _LOGGER.warning("Ignoring an OCEA dwelling with invalid access data")
         except OCEAApiError as err:
-            if err.status != 403:
+            if (
+                err.status is None
+                or err.status in (401, 408, 429)
+                or err.status >= 500
+            ):
                 raise
+            _LOGGER.warning("An OCEA dwelling is inaccessible (HTTP %s)", err.status)
         else:
             accessible.append(dwelling)
     return accessible
@@ -82,11 +90,17 @@ async def _known_dwellings(
     for reference in dwellings:
         try:
             details = await client.get_dwelling_details(reference.id)
-        except OCEAApiError as err:
-            if err.status != 403:
-                raise
-        else:
             known[reference.id] = OCEADwelling.from_sources(reference, details)
+        except OCEADataError:
+            _LOGGER.warning("Ignoring an invalid OCEA dwelling")
+        except OCEAApiError as err:
+            if (
+                err.status is None
+                or err.status in (401, 408, 429)
+                or err.status >= 500
+            ):
+                raise
+            _LOGGER.warning("An OCEA dwelling is inaccessible (HTTP %s)", err.status)
     return known
 
 

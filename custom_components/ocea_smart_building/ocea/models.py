@@ -11,7 +11,7 @@ from enum import StrEnum
 from typing import Literal, NotRequired, Required, TypedDict, TypeGuard, cast
 
 from .const import OCEA_TIME_ZONE
-from .exceptions import OCEAApiError, OCEAResidentIdentityError
+from .exceptions import OCEAApiError, OCEADataError, OCEAResidentIdentityError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,7 +141,7 @@ class OCEAConsumptionResponse(TypedDict, total=False):
     """Known fields of a measurement point's consumption response."""
 
     unite: str | None
-    consommations: list[OCEAConsumptionItem]
+    consommations: list[object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +195,8 @@ class OCEADeviceData:
     @classmethod
     def from_api(cls, data: OCEADeviceResponse) -> OCEADeviceData:
         """Convert a validated device response."""
+        if "id" in data:
+            _required_identifier(data, "id", "device identifier")
         return cls(_required_pds_identifier(data, "pdsId"), data)
 
 
@@ -334,15 +336,30 @@ class OCEAConsumptionSeries:
     unit: str | None
     items: tuple[OCEAConsumptionDataItem, ...]
     raw: Mapping[str, object] = field(repr=False, compare=False)
+    complete: bool = True
 
     @classmethod
     def from_api(cls, data: OCEAConsumptionResponse) -> OCEAConsumptionSeries:
         """Convert validated consumption items into typed variants."""
-        return cls(
-            unit=data.get("unite"),
-            items=tuple(_consumption_data(item) for item in data.get("consommations", [])),
-            raw=data,
-        )
+        items: list[OCEAConsumptionDataItem] = []
+        complete = True
+        for item in data.get("consommations", []):
+            try:
+                if not isinstance(item, dict):
+                    raise OCEADataError("Invalid meter consumption item")
+                _validate_fields(
+                    item,
+                    {
+                        "fuiteEstimee": (str, int, float, type(None)),
+                        "consentement": (bool, type(None)),
+                        "type": (str, type(None)),
+                    },
+                )
+                items.append(_consumption_data(cast(OCEAConsumptionItem, item)))
+            except OCEADataError:
+                complete = False
+                _LOGGER.warning("Ignoring an invalid OCEA consumption reading")
+        return cls(unit=data.get("unite"), items=tuple(items), raw=data, complete=complete)
 
 
 def _validate_fields(
@@ -355,7 +372,7 @@ def _validate_fields(
             if not isinstance(value, allowed) or (
                 isinstance(value, bool) and bool not in allowed
             ):
-                raise OCEAApiError(f"Invalid API field: {key}")
+                raise OCEADataError(f"Invalid API field: {key}")
 
 
 def is_dashboard_consumption(data: dict[str, object]) -> TypeGuard[OCEADashboardConsumption]:
@@ -388,18 +405,7 @@ def is_consumption_response(data: dict[str, object]) -> TypeGuard[OCEAConsumptio
     if "consommations" in data:
         items = data["consommations"]
         if not isinstance(items, list):
-            raise OCEAApiError("Invalid meter consumption list")
-        for item in items:
-            if not isinstance(item, dict):
-                raise OCEAApiError("Invalid meter consumption item")
-            _validate_fields(
-                item,
-                {
-                    "fuiteEstimee": (str, int, float, type(None)),
-                    "consentement": (bool, type(None)),
-                    "type": (str, type(None)),
-                },
-            )
+            raise OCEADataError("Invalid meter consumption list")
     return True
 
 
@@ -496,24 +502,28 @@ class OCEAResident:
         """Validate resident and occupation shapes at the API boundary."""
         resident = data.get("resident", {})
         if not isinstance(resident, dict):
-            raise OCEAApiError("Invalid resident response")
+            raise OCEADataError("Invalid resident response")
         resident = cast(dict[str, object], resident)
         name = resident.get("prenom", "")
         if not isinstance(name, str):
-            raise OCEAApiError("Invalid resident name")
+            raise OCEADataError("Invalid resident name")
         try:
             resident_id = _required_identifier(resident, "id", "resident identifier")
         except OCEAApiError as err:
             raise OCEAResidentIdentityError(str(err)) from err
         raw_occupations = data.get("occupations", [])
         if not isinstance(raw_occupations, list):
-            raise OCEAApiError("Invalid occupations response")
+            raise OCEADataError("Invalid occupations response")
         dwellings: dict[str, list[OCEAOccupation]] = {}
         for raw in cast(list[object], raw_occupations):
-            if not isinstance(raw, dict):
-                raise OCEAApiError("Invalid occupation response")
-            occupation = cast(dict[str, object], raw)
-            local_id = _required_identifier(occupation, "logementId", "dwelling identifier")
+            try:
+                if not isinstance(raw, dict):
+                    raise OCEADataError("Invalid occupation response")
+                occupation = cast(dict[str, object], raw)
+                local_id = _required_identifier(occupation, "logementId", "dwelling identifier")
+            except OCEADataError:
+                _LOGGER.warning("Ignoring an invalid OCEA occupation")
+                continue
             dwellings.setdefault(local_id, []).append(OCEAOccupation.from_api(occupation))
         return cls(
             name=name,
@@ -550,10 +560,7 @@ class OCEAAddress:
     def from_api(cls, data: Mapping[str, object]) -> OCEAAddress:
         """Validate and retain the available address components."""
         def field(key: str) -> str | None:
-            value = data.get(key)
-            if value is not None and not isinstance(value, (str, int)):
-                raise OCEAApiError("Invalid dwelling address field")
-            return str(value) if value is not None else None
+            return _present_optional_string(data, key, context="dwelling address")
 
         return cls(
             street_number=field("numeroRue"),
@@ -580,25 +587,25 @@ class OCEADwellingDetails:
             _required_identifier({"id": self.id}, "id", "dwelling identifier"),
         )
         if not isinstance(self.address, OCEAAddress):
-            raise OCEAApiError("Invalid dwelling address")
+            raise OCEADataError("Invalid dwelling address")
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEADwellingDetails:
         """Parse the available address and location from dwelling details."""
         local = data.get("local")
         if not isinstance(local, dict):
-            raise OCEAApiError("Invalid dwelling details")
+            raise OCEADataError("Invalid dwelling details")
         local_id = _required_identifier(local, "id", "dwelling identifier")
         address = local.get("adresse")
         if not isinstance(address, dict):
-            raise OCEAApiError("Invalid dwelling address")
+            raise OCEADataError("Invalid dwelling address")
         local = cast(dict[str, object], local)
         return cls(
             id=local_id,
             address=OCEAAddress.from_api(cast(dict[str, object], address)),
-            building=_optional_string(local, "batiment", context="dwelling"),
-            floor=_optional_string(local, "etage", context="dwelling"),
-            door_number=_optional_string(local, "numeroPorte", context="dwelling"),
+            building=_present_optional_string(local, "batiment", context="dwelling"),
+            floor=_present_optional_string(local, "etage", context="dwelling"),
+            door_number=_present_optional_string(local, "numeroPorte", context="dwelling"),
         )
 
 
@@ -619,7 +626,7 @@ class OCEADwelling:
             _required_identifier({"id": self.id}, "id", "dwelling identifier"),
         )
         if not isinstance(self.address, OCEAAddress):
-            raise OCEAApiError("Invalid dwelling address")
+            raise OCEADataError("Invalid dwelling address")
 
     @classmethod
     def from_sources(
@@ -627,7 +634,7 @@ class OCEADwelling:
     ) -> OCEADwelling:
         """Merge the resident reference with the dwelling details."""
         if reference.id != details.id:
-            raise OCEAApiError("Dwelling identifier does not match reference")
+            raise OCEADataError("Dwelling identifier does not match reference")
         return cls(
             reference.id,
             details.address,
@@ -681,11 +688,11 @@ class OCEADwellingFluids:
         """Parse the advertised fluids without requiring address details."""
         fluids = data.get("fluidesRestitues")
         if not isinstance(fluids, list):
-            raise OCEAApiError("Invalid dwelling fluids")
+            raise OCEADataError("Invalid dwelling fluids")
         result: list[str] = []
         for item in fluids:
             if not isinstance(item, dict) or not isinstance(item.get("fluide"), str):
-                raise OCEAApiError("Invalid dwelling fluid")
+                raise OCEADataError("Invalid dwelling fluid")
             result.append(item["fluide"])
         return cls(fluids=tuple(result))
 
@@ -695,7 +702,19 @@ def _optional_string(
 ) -> str | None:
     value = data.get(key)
     if value is not None and not isinstance(value, str):
-        raise OCEAApiError(f"Invalid {context} field: {key}")
+        raise OCEADataError(f"Invalid {context} field: {key}")
+    return value
+
+
+def _present_optional_string(
+    data: Mapping[str, object], key: str, *, context: str
+) -> str | None:
+    """Allow an absent field, but require a string when it is present."""
+    if key not in data:
+        return None
+    value = data[key]
+    if not isinstance(value, str):
+        raise OCEADataError(f"Invalid {context} field: {key}")
     return value
 
 
@@ -707,7 +726,7 @@ def _optional_identifier(
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
-        raise OCEAApiError(f"Invalid {description}")
+        raise OCEADataError(f"Invalid {description}")
     return value.strip()
 
 
@@ -717,7 +736,7 @@ def _required_identifier(
     """Require a nonempty opaque identifier."""
     value = _optional_identifier(data, key, description)
     if value is None:
-        raise OCEAApiError(f"Missing {description}")
+        raise OCEADataError(f"Missing {description}")
     return value
 
 
@@ -729,7 +748,7 @@ def _required_pds_identifier(data: Mapping[str, object], key: str) -> str:
 def _optional_number(data: Mapping[str, object], key: str) -> float | None:
     value = data.get(key)
     if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
-        raise OCEAApiError(f"Invalid meter field: {key}")
+        raise OCEADataError(f"Invalid meter field: {key}")
     return value
 
 
@@ -752,10 +771,13 @@ class OCEAPds:
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAPds:
         """Build a PDS model from an OCEA response."""
+        code = _present_optional_string(data, "code", context="PDS")
+        if code is not None and not code.strip():
+            raise OCEADataError("Invalid PDS code")
         return cls(
             id=_required_pds_identifier(data, "id"),
             fluid=str(data.get("fluide", "")),
-            code=_optional_string(data, "code"),
+            code=code,
             location=_optional_string(data, "emplacement"),
             reading_type=_optional_string(data, "typeReleve"),
             fce=_optional_number(data, "fce"),
@@ -786,11 +808,14 @@ class OCEAMeter:
         """Build a meter model from PDS and device responses."""
         pds = OCEAPds.from_api(pds_data)
         if device_data is not None and _required_pds_identifier(device_data, "pdsId") != pds.id:
-            raise OCEAApiError("Device PDS identifier does not match measurement point")
+            raise OCEADataError("Device PDS identifier does not match measurement point")
         device = device_data if device_data is not None else {}
         return cls(
             pds=pds,
-            device_id=_optional_identifier(device, "id", "device identifier"),
+            device_id=(
+                _required_identifier(device, "id", "device identifier")
+                if "id" in device else None
+            ),
             serial_number=_optional_string(device, "numeroSerie"),
             installation_date=_optional_string(device, "datePose"),
             correction_factor=_optional_number(device, "fc"),

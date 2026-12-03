@@ -511,26 +511,25 @@ components:
               pattern: '\S'
               description: Dwelling identifier; UUID v4 is reported, but not guaranteed.
             batiment:
-              type: [string, 'null']
+              type: string
               description: Building designation; a string appears in the supplied observation.
             etage:
-              type: [string, 'null']
+              type: string
               description: Floor designation; a string appears in the supplied observation.
             numeroPorte:
-              type: [string, 'null']
+              type: string
               description: Door number; a string appears in the supplied observation.
             adresse:
               type: object
               nullable: false
               description: >-
-                The integration accepts strings, integers or null for these
-                address components; the observation contains strings.
+                Observed address components are strings; fields may be absent.
               properties:
-                numeroRue: {type: [string, integer, 'null']}
-                complement: {type: [string, integer, 'null']}
-                codePostal: {type: [string, integer, 'null']}
-                ville: {type: [string, integer, 'null']}
-                pays: {type: [string, integer, 'null']}
+                numeroRue: {type: string}
+                complement: {type: string}
+                codePostal: {type: string}
+                ville: {type: string}
+                pays: {type: string}
             surface:
               description: Null appears in the supplied observation; other formats are unknown.
             tantieme:
@@ -602,7 +601,9 @@ components:
           pattern: '\S'
           description: OCEA PDS resource identifier; it is not the UUID PDS code.
         code:
-          type: [string, 'null']
+          type: string
+          minLength: 1
+          pattern: '\S'
           description: UUID v4 PDS code observed in PDS responses; the exhaustive format is not established.
         fluide: {$ref: '#/components/schemas/Fluid'}
         typeReleve: {$ref: '#/components/schemas/ReadingType'}
@@ -622,7 +623,9 @@ components:
       required: [pdsId]
       properties:
         id:
-          type: [string, 'null']
+          type: string
+          minLength: 1
+          pattern: '\S'
           description: UUID v4 device identifier observed in matched device responses; the exhaustive format is not established.
         pdsId:
           type: string

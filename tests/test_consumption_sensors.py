@@ -283,6 +283,42 @@ async def test_coordinator_ignores_metadata_for_unsupported_points(
     client.get_appareils.assert_awaited_once_with({"pdsIds": ["water"]})
 
 
+async def test_discovery_isolates_invalid_pds_and_device_metadata(
+    hass: HomeAssistant,
+) -> None:
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_pds.return_value = [
+        OCEAPdsData.from_api({"id": "pds-a", "fluide": "EauFroide", "fce": "invalid"}),
+        OCEAPdsData.from_api({"id": "pds-b", "fluide": "EauFroide"}),
+        OCEAPdsData.from_api({"id": "pds-c", "fluide": "EauFroide"}),
+    ]
+    client.get_appareils.return_value = [
+        OCEADeviceData.from_api({"pdsId": "pds-b", "numeroSerie": 42}),
+        OCEADeviceData.from_api({"pdsId": "pds-c", "numeroSerie": "REDACTED"}),
+    ]
+    meters = await _coordinator(hass, client)._discover_meters()
+    assert set(meters) == {"pds-b", "pds-c"}
+    assert meters["pds-b"].device_id is None
+    assert meters["pds-b"].serial_number is None
+    assert meters["pds-c"].serial_number == "REDACTED"
+
+
+def test_partial_series_never_reports_stale_latest_metadata() -> None:
+    meter = OCEAMeter.from_api({"id": "pds", "fluide": "EauFroide"}, None)
+    series = OCEAConsumptionSeries.from_api({
+        "unite": "m3",
+        "consommations": [
+            {"date": "2024-01-03", "valeur": 0.2, "fuiteEstimee": 0.1},
+            {"date": "2024-01-04", "valeur": 0.3, "consentement": "invalid"},
+        ],
+    })
+    reading = _build_meter_data(meter, series)
+    assert reading.value == Decimal("0.2")
+    assert reading.latest_date is None
+    assert reading.estimated_leak is None
+    assert reading.daily_consumptions is None
+
+
 def test_meter_data_builder_keeps_latest_leak_estimate() -> None:
     """Test the latest leak estimate is retained from the daily response."""
     meter = OCEAMeter.from_api(
