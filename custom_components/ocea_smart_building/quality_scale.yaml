@@ -6,7 +6,8 @@ rules:
   appropriate-polling: done
   brands: done
   common-modules: done
-  config-flow-test-coverage: done
+  # Config flow coverage is below the required 100%.
+  config-flow-test-coverage: todo
   config-flow: done
   dependency-transparency:
     status: exempt
@@ -44,7 +45,8 @@ rules:
   docs-installation-parameters: done
   entity-unavailable: done
   integration-owner: done
-  log-when-unavailable: done
+  # Dwelling discovery does not log availability transitions once at info level.
+  log-when-unavailable: todo
   parallel-updates: done
   reauthentication-flow: done
   test-coverage: todo

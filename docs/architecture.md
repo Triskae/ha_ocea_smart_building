@@ -147,8 +147,9 @@ date prevents ordering or the latest reading is invalid, so a stale leak
 estimate cannot be reported as current. Numeric values are converted to floats
 at the sensor boundary to preserve Home Assistant's exposed values. The dashboard
 accepts the exact API fluid code `Cetc`; unsupported fluid codes are ignored with
-a sanitized warning. History synchronization only advances when all dated
-readings in a response are valid, even if the coordinator has a partial total.
+a sanitized warning. History synchronization saves individually valid readings
+from partial responses, but retries the period without advancing its cursor.
+Responses with refused consent or duplicate dates are rejected entirely.
 
 The client owns authentication state but is not bound to a dwelling. Each
 dwelling-specific call receives its local ID explicitly, and POST methods

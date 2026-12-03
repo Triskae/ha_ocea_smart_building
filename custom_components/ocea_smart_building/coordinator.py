@@ -78,6 +78,11 @@ class OCEAData:
 _LOGGER = logging.getLogger(__name__)
 
 
+def consumption_day(value: date | datetime) -> date:
+    """Return the OCEA calendar day for a date or timestamp."""
+    return value.astimezone(OCEA_TIME_ZONE).date() if isinstance(value, datetime) else value
+
+
 def daily_consumptions_from_series(
     response: OCEAConsumptionSeries,
 ) -> tuple[OCEADailyConsumption, ...] | None:
@@ -88,11 +93,7 @@ def daily_consumptions_from_series(
     for item in response.items:
         if item.date is None or item.value is None:
             return None
-        day = (
-            item.date.astimezone(OCEA_TIME_ZONE).date()
-            if isinstance(item.date, datetime)
-            else item.date
-        )
+        day = consumption_day(item.date)
         readings.append(OCEADailyConsumption(day, item.value, item.consent))
     return tuple(readings)
 
@@ -117,11 +118,7 @@ def _build_meter_data(meter: OCEAMeter, response: OCEAConsumptionSeries) -> OCEA
         if item.date is None:
             unknown_date = True
             continue
-        day = (
-            item.date.astimezone(OCEA_TIME_ZONE).date()
-            if isinstance(item.date, datetime)
-            else item.date
-        )
+        day = consumption_day(item.date)
         dated_items.append((day, item))
         if item.value is None:
             continue
