@@ -46,6 +46,7 @@ from .ocea import (
     OCEAResident,
     OCEAResidentIdentityError,
 )
+from .presentation import format_dwelling_selection_label, format_dwelling_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -127,10 +128,11 @@ async def _dwelling_choices(
     for index, dwelling in enumerate(known.values(), 1):
         status = dwelling.status(now).value
         status_label = translations.get(f"{prefix}.{status}")
-        title = dwelling.address.display_name or no_address
-        label = f"{index}. {title}"
-        if status_label:
-            label = f"{label} — {status_label}"
+        title = format_dwelling_title(
+            dwelling,
+            no_address=no_address,
+        )
+        label = format_dwelling_selection_label(index, title, status_label)
         choices[dwelling.id] = _DwellingChoice(dwelling.id, title, label)
     return choices
 

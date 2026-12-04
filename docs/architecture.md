@@ -102,10 +102,11 @@ required, non-null `address` and the resident's occupations when known. It is
 built from the resident's dwelling reference (occupations) and the dwelling
 details (address and optional building, floor and door designations, with `local.id`
 checked against the requested ID).
-`OCEAAddress.display_name` formats the address; `OCEADwelling` formats the name
-using that address and its available building, floor and door designations. The
-config flow supplies translated labels and an address fallback. The `local_id`
-is never used as a visible name.
+`OCEAAddress.display_name` formats the address. The integration's
+`presentation.py` module formats dwelling titles and selector labels using that
+address and any available building, floor and door values without translating
+those designations. The config flow supplies the translated missing-address
+fallback and occupation status. The `local_id` is never used as a visible name.
 
 Three collections are kept distinct. The dwellings known to the API are
 `dict[str, OCEADwelling]` keyed by `local_id`: the config flow builds it from the

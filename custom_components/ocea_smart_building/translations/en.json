@@ -101,9 +101,6 @@
     "dwelling": {
       "options": {
         "no_address": "Address unavailable",
-        "building": "Building",
-        "floor": "Floor",
-        "door": "Door",
         "current": "Current occupation",
         "future": "Upcoming occupation",
         "ended": "Ended occupation",

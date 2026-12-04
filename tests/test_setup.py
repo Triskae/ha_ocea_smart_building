@@ -81,6 +81,7 @@ from custom_components.ocea_smart_building.ocea.models import (
     OCEAPdsData,
     OCEAResident,
 )
+from custom_components.ocea_smart_building.presentation import format_dwelling_title
 from custom_components.ocea_smart_building.system_health import system_health_info
 from tests.dwelling_helpers import dwelling_details
 
@@ -662,12 +663,14 @@ async def test_account_models_preserve_occupations_and_runtime_identity(
         assert set(account.known_dwellings) == {"local-a", "local-b", "local-c"}
         assert len(account.dwellings) == 2
         assert account.known_dwellings["local-a"] is not account.known_dwellings["local-b"]
-        assert account.known_dwellings["local-a"].display_name == (
-            "Paris — Building B, Floor 02, Door A1"
-        )
-        assert account.known_dwellings["local-b"].display_name == (
-            "Paris — Building B, Floor 02, Door A2"
-        )
+        assert format_dwelling_title(
+            account.known_dwellings["local-a"],
+            no_address="",
+        ) == "Paris — B / 02 / A1"
+        assert format_dwelling_title(
+            account.known_dwellings["local-b"],
+            no_address="",
+        ) == "Paris — B / 02 / A2"
         for runtime in account.dwellings.values():
             assert runtime.dwelling is account.known_dwellings[runtime.local_id]
             assert runtime.coordinator.dwelling is runtime.dwelling

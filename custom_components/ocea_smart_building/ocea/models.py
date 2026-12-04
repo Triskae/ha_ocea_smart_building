@@ -642,33 +642,6 @@ class OCEADwelling:
             details.door_number,
         )
 
-    @property
-    def display_name(self) -> str:
-        """Return the dwelling name with default English location labels."""
-        return self.format_display_name()
-
-    def format_display_name(
-        self,
-        *,
-        building_label: str = "Building",
-        floor_label: str = "Floor",
-        door_label: str = "Door",
-        no_address: str = "",
-    ) -> str:
-        """Format the address and available location designations."""
-        address = self.address.display_name or no_address
-        parts = [
-            f"{label} {cleaned}"
-            for label, value in (
-                (building_label, self.building),
-                (floor_label, self.floor),
-                (door_label, self.door_number),
-            )
-            if value and (cleaned := " ".join(value.split()))
-        ]
-        location = ", ".join(parts)
-        return " — ".join(part for part in (address, location) if part)
-
     def status(self, now: datetime) -> OccupationStatus:
         """Only report a status if all its occupations agree."""
         statuses = {occupation.status(now) for occupation in self.occupations}

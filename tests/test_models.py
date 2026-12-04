@@ -484,37 +484,6 @@ def test_dwelling_merges_reference_and_details() -> None:
         "local", OCEAAddress(street_number="12 rue Exemple", city="Paris"), (occupation,),
         building="B", floor="02", door_number="A1",
     )
-    assert dwelling.display_name == "12 rue Exemple, Paris — Building B, Floor 02, Door A1"
-    assert OCEADwelling("local", OCEAAddress(), ()).display_name == ""
-
-
-@pytest.mark.parametrize(
-    ("building", "floor", "door", "expected"),
-    [
-        (None, None, None, "Paris"),
-        (" B ", None, "", "Paris — Building B"),
-        (" ", "  02 ", None, "Paris — Floor 02"),
-        (None, None, " A  1 ", "Paris — Door A 1"),
-        ("B", "02", "A1", "Paris — Building B, Floor 02, Door A1"),
-    ],
-)
-def test_dwelling_display_name_with_available_location(
-    building: str | None, floor: str | None, door: str | None, expected: str,
-) -> None:
-    dwelling = OCEADwelling(
-        "local", OCEAAddress(city="Paris"), (),
-        building=building, floor=floor, door_number=door,
-    )
-    assert dwelling.display_name == expected
-
-
-def test_dwelling_display_name_with_localized_labels_and_missing_address() -> None:
-    dwelling = OCEADwelling("local", OCEAAddress(), (), floor="02", door_number="A1")
-    assert dwelling.format_display_name(
-        building_label="Bâtiment", floor_label="Étage", door_label="Porte",
-        no_address="Adresse indisponible",
-    ) == "Adresse indisponible — Étage 02, Porte A1"
-    assert dwelling.display_name == "Floor 02, Door A1"
 
 
 @pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
@@ -561,7 +530,7 @@ def test_dwellings_with_same_address_stay_distinct_in_local_id_map() -> None:
     first, second = OCEADwelling("first", address, ()), OCEADwelling("second", address, ())
     known = {dwelling.id: dwelling for dwelling in (first, second)}
 
-    assert first.display_name == second.display_name == "12 rue Exemple, 75000 Paris"
+    assert first.address.display_name == second.address.display_name == "12 rue Exemple, 75000 Paris"
     assert known["second"] is second
     assert len(known) == 2
 

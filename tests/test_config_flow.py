@@ -805,18 +805,15 @@ async def test_subentry_selects_one_of_multiple_available_dwellings(
 
 
 @pytest.mark.parametrize(
-    ("language", "first_title", "second_title"),
-    [
-        ("en", "Paris", "Paris"),
-        ("fr", "Paris", "Paris"),
-    ],
+    "language",
+    ["en", "fr"],
 )
 @pytest.mark.usefixtures("enable_custom_integrations")
-async def test_subentry_titles_use_address_for_same_address(
+async def test_subentry_titles_show_location_values_without_labels(
     hass: HomeAssistant, config_entry: MockConfigEntry,
-    language: str, first_title: str, second_title: str,
+    language: str,
 ) -> None:
-    """Keep distinct local IDs selectable while titles use only the address."""
+    """Keep same-address titles independent of the configured language."""
     hass.config.language = language
     with patch(
         "custom_components.ocea_smart_building.config_flow.OCEAApiClient", autospec=True
@@ -841,14 +838,14 @@ async def test_subentry_titles_use_address_for_same_address(
         selector = next(iter(result["data_schema"].schema.values()))
         options = selector.config["options"]
         assert options[0]["value"] == "first"
-        assert first_title in options[0]["label"]
+        assert "Paris — B / 2 / A1" in options[0]["label"]
         assert options[1]["value"] == "second"
-        assert second_title in options[1]["label"]
+        assert "Paris — B / 2 / A2" in options[1]["label"]
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {CONF_LOCAL_ID: "second"}
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["title"] == second_title
+        assert result["title"] == "Paris — B / 2 / A2"
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -1313,7 +1310,7 @@ async def test_user_selects_accessible_dwelling(
         options = selector.config["options"]
         assert [option["value"] for option in options] == ["first", "second"]
         assert "7, Unit A, 12345 Example, Country" in options[0]["label"]
-        expected_title = no_address
+        expected_title = f"{no_address} — 2"
         assert expected_title in options[1]["label"]
         assert options[0]["label"] != options[1]["label"]
         with pytest.raises(vol.Invalid):
@@ -1661,14 +1658,14 @@ def test_dwelling_translations_are_complete(filename: str) -> None:
         "unknown",
     } <= set(translations["config_subentries"]["dwelling"]["abort"])
     assert set(translations["selector"]["dwelling"]["options"]) == {
-        "no_address", "building", "floor", "door", "current", "future", "ended", "unknown"
+        "no_address", "current", "future", "ended", "unknown"
     }
 
 
-async def test_known_dwellings_are_keyed_by_local_id_and_titled_by_address(
+async def test_known_dwellings_are_keyed_by_local_id_and_titled_for_selection(
     hass: HomeAssistant,
 ) -> None:
-    """Same-address dwellings stay distinct; titles use only address or fallback."""
+    """Titles include localized location details and the translated address fallback."""
     address = OCEAAddress(street_number="12 rue Exemple", postal_code="75000", city="Paris")
     client = AsyncMock()
     client.get_dwelling_details.side_effect = [
@@ -1683,13 +1680,16 @@ async def test_known_dwellings_are_keyed_by_local_id_and_titled_by_address(
     prefix = f"component.{DOMAIN}.selector.dwelling.options"
     with patch(
         "custom_components.ocea_smart_building.config_flow.async_get_translations",
-        new=AsyncMock(return_value={f"{prefix}.no_address": "Adresse indisponible"}),
+        new=AsyncMock(return_value={
+            f"{prefix}.no_address": "Adresse indisponible",
+        }),
     ):
         choices = await _dwelling_choices(hass, known)
 
     assert list(known) == ["b", "c", "d"]
     assert known["b"].address == known["c"].address
-    assert choices["b"].title == choices["c"].title == "12 rue Exemple, 75000 Paris"
+    assert choices["b"].title == "12 rue Exemple, 75000 Paris — B / 02 / A1"
+    assert choices["c"].title == "12 rue Exemple, 75000 Paris — C / 03 / A2"
     assert choices["b"].label != choices["c"].label
     assert choices["d"].title == "Adresse indisponible"
     assert await _dwelling_choices(hass, {}) == {}
