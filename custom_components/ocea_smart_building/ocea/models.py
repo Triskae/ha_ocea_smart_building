@@ -195,8 +195,6 @@ class OCEADeviceData:
     @classmethod
     def from_api(cls, data: OCEADeviceResponse) -> OCEADeviceData:
         """Convert a validated device response."""
-        if "id" in data:
-            _required_identifier(data, "id", "device identifier")
         return cls(_required_pds_identifier(data, "pdsId"), data)
 
 
@@ -560,7 +558,7 @@ class OCEAAddress:
     def from_api(cls, data: Mapping[str, object]) -> OCEAAddress:
         """Validate and retain the available address components."""
         def field(key: str) -> str | None:
-            return _present_optional_string(data, key, context="dwelling address")
+            return _optional_presentation_string(data, key)
 
         return cls(
             street_number=field("numeroRue"),
@@ -603,9 +601,9 @@ class OCEADwellingDetails:
         return cls(
             id=local_id,
             address=OCEAAddress.from_api(cast(dict[str, object], address)),
-            building=_present_optional_string(local, "batiment", context="dwelling"),
-            floor=_present_optional_string(local, "etage", context="dwelling"),
-            door_number=_present_optional_string(local, "numeroPorte", context="dwelling"),
+            building=_optional_presentation_string(local, "batiment"),
+            floor=_optional_presentation_string(local, "etage"),
+            door_number=_optional_presentation_string(local, "numeroPorte"),
         )
 
 
@@ -706,16 +704,10 @@ def _optional_string(
     return value
 
 
-def _present_optional_string(
-    data: Mapping[str, object], key: str, *, context: str
-) -> str | None:
-    """Allow an absent field, but require a string when it is present."""
-    if key not in data:
-        return None
-    value = data[key]
-    if not isinstance(value, str):
-        raise OCEADataError(f"Invalid {context} field: {key}")
-    return value
+def _optional_presentation_string(data: Mapping[str, object], key: str) -> str | None:
+    """Return optional display text, treating null and malformed values as absent."""
+    value = data.get(key)
+    return value if isinstance(value, str) else None
 
 
 def _optional_identifier(
@@ -758,7 +750,6 @@ class OCEAPds:
 
     id: str
     fluid: str
-    code: str | None = None
     location: str | None = None
     reading_type: str | None = None
     fce: float | None = None
@@ -771,13 +762,9 @@ class OCEAPds:
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAPds:
         """Build a PDS model from an OCEA response."""
-        code = _present_optional_string(data, "code", context="PDS")
-        if code is not None and not code.strip():
-            raise OCEADataError("Invalid PDS code")
         return cls(
             id=_required_pds_identifier(data, "id"),
             fluid=str(data.get("fluide", "")),
-            code=code,
             location=_optional_string(data, "emplacement"),
             reading_type=_optional_string(data, "typeReleve"),
             fce=_optional_number(data, "fce"),
@@ -789,7 +776,6 @@ class OCEAMeter:
     """OCEA PDS enriched with its installed device metadata."""
 
     pds: OCEAPds
-    device_id: str | None = None
     serial_number: str | None = None
     installation_date: str | None = None
     correction_factor: float | None = None
@@ -812,10 +798,6 @@ class OCEAMeter:
         device = device_data if device_data is not None else {}
         return cls(
             pds=pds,
-            device_id=(
-                _required_identifier(device, "id", "device identifier")
-                if "id" in device else None
-            ),
             serial_number=_optional_string(device, "numeroSerie"),
             installation_date=_optional_string(device, "datePose"),
             correction_factor=_optional_number(device, "fc"),

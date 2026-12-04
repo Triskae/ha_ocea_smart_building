@@ -298,7 +298,6 @@ async def test_discovery_isolates_invalid_pds_and_device_metadata(
     ]
     meters = await _coordinator(hass, client)._discover_meters()
     assert set(meters) == {"pds-b", "pds-c"}
-    assert meters["pds-b"].device_id is None
     assert meters["pds-b"].serial_number is None
     assert meters["pds-c"].serial_number == "REDACTED"
 

@@ -326,10 +326,19 @@ def test_required_identity_and_address_contracts(reference):
         assert key in parent["required"]
         field = parent["properties"][key]
         assert field["type"] == expected_type
-        assert field["nullable"] is False
+        assert "nullable" not in field
         if expected_type == "string":
             assert field["minLength"] == 1
             assert field["pattern"] == r"\S"
+
+
+def test_presentation_fields_allow_null(reference):
+    _, _, spec = reference
+    dwelling = spec["components"]["schemas"]["Dwelling"]["properties"]["local"]["properties"]
+    fields = [dwelling[key] for key in ("batiment", "etage", "numeroPorte")]
+    fields.extend(dwelling["adresse"]["properties"].values())
+
+    assert all(field["type"] == ["string", "null"] for field in fields)
 
 
 @pytest.mark.parametrize(
@@ -369,23 +378,23 @@ def test_observed_nested_resident_and_dwelling_shapes(reference):
     ]["type"]) == {"boolean", "null"}
     address = schemas["Dwelling"]["properties"]["local"]["properties"]["adresse"]
     for key in ("numeroRue", "complement", "codePostal", "ville", "pays"):
-        assert address["properties"][key]["type"] == "string"
+        assert address["properties"][key]["type"] == ["string", "null"]
     assert not address.get("required")
     local = schemas["Dwelling"]["properties"]["local"]
     for key in ("batiment", "etage", "numeroPorte"):
-        assert local["properties"][key]["type"] == "string"
+        assert local["properties"][key]["type"] == ["string", "null"]
         assert key not in local["required"]
     assert "format" not in consent["properties"]["lastUpdateConsentement"]
 
 
 @pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
-def test_dwelling_location_schema_accepts_only_strings(reference, key):
+def test_dwelling_location_schema_accepts_strings_and_null(reference, key):
     Draft202012Validator = pytest.importorskip("jsonschema").Draft202012Validator
     validator = Draft202012Validator(reference[2]["components"]["schemas"]["Dwelling"])
     local = {"id": "dwelling-id", "adresse": {}}
-    for value in ("A1", ""):
+    for value in ("A1", "", None):
         assert validator.is_valid({"local": {**local, key: value}})
-    for value in (None, 1, True, [], {}):
+    for value in (1, True, [], {}):
         assert not validator.is_valid({"local": {**local, key: value}})
 
 
@@ -395,13 +404,11 @@ def test_dwelling_location_schema_accepts_only_strings(reference, key):
         *[("location", key) for key in ("batiment", "etage", "numeroPorte")],
         *[("address", key) for key in ("numeroRue", "complement", "codePostal", "ville", "pays")],
         ("pds", "id"),
-        ("pds", "code"),
-        ("device", "id"),
         ("device", "pdsId"),
     ],
 )
 @pytest.mark.parametrize("value", ["REDACTED", "", "  ", None, 7, True, [], {}])
-def test_observed_field_contract_matches_python(reference, group, key, value):
+def test_observed_field_schema_and_parser_behavior(reference, group, key, value):
     from custom_components.ocea_smart_building.ocea import (
         OCEAApiError,
         OCEADwellingDetails,
@@ -441,7 +448,10 @@ def test_observed_field_contract_matches_python(reference, group, key, value):
         valid_python = False
     else:
         valid_python = True
-    assert valid_python == valid_schema
+    if group in ("location", "address") and value is not None and not isinstance(value, str):
+        assert valid_python and not valid_schema
+    else:
+        assert valid_python == valid_schema
 
 
 def test_missing_or_unclassified_coverage_is_rejected(reference):

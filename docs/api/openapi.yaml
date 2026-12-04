@@ -324,12 +324,12 @@ components:
       name: localId
       in: path
       required: true
-      schema: {type: string, nullable: false, minLength: 1, pattern: '\S'}
+      schema: {type: string, minLength: 1, pattern: '\S'}
     pdsId:
       name: pdsId
       in: path
       required: true
-      schema: {type: string, nullable: false, minLength: 1, pattern: '\S'}
+      schema: {type: string, minLength: 1, pattern: '\S'}
     fluide:
       name: fluide
       in: path
@@ -425,13 +425,11 @@ components:
       properties:
         resident:
           type: object
-          nullable: false
           required: [id]
           description: Resident details required by the integration.
           properties:
             id:
               type: string
-              nullable: false
               minLength: 1
               pattern: '\S'
               description: UUID v4 observed; the integration requires a nonempty string, and identifier stability is not established by observation alone.
@@ -456,7 +454,6 @@ components:
                 description: Resident identifier associated with the occupation; UUID v4 is reported, but not guaranteed.
               logementId:
                 type: string
-                nullable: false
                 minLength: 1
                 pattern: '\S'
                 description: The integration expects a nonempty dwelling identifier; UUID v4 is reported, but not guaranteed.
@@ -500,36 +497,34 @@ components:
       properties:
         local:
           type: object
-          nullable: false
           required: [id, adresse]
           description: Dwelling details required by the integration.
           properties:
             id:
               type: string
-              nullable: false
               minLength: 1
               pattern: '\S'
               description: Dwelling identifier; UUID v4 is reported, but not guaranteed.
             batiment:
-              type: string
-              description: Building designation; a string appears in the supplied observation.
+              type: [string, 'null']
+              description: Building designation; a string or null may be supplied.
             etage:
-              type: string
-              description: Floor designation; a string appears in the supplied observation.
+              type: [string, 'null']
+              description: Floor designation; a string or null may be supplied.
             numeroPorte:
-              type: string
-              description: Door number; a string appears in the supplied observation.
+              type: [string, 'null']
+              description: Door number; a string or null may be supplied.
             adresse:
               type: object
-              nullable: false
               description: >-
-                Observed address components are strings; fields may be absent.
+                Address fields may be absent or null; strings appear in the
+                supplied observation.
               properties:
-                numeroRue: {type: string}
-                complement: {type: string}
-                codePostal: {type: string}
-                ville: {type: string}
-                pays: {type: string}
+                numeroRue: {type: [string, 'null']}
+                complement: {type: [string, 'null']}
+                codePostal: {type: [string, 'null']}
+                ville: {type: [string, 'null']}
+                pays: {type: [string, 'null']}
             surface:
               description: Null appears in the supplied observation; other formats are unknown.
             tantieme:
@@ -596,7 +591,6 @@ components:
       properties:
         id:
           type: string
-          nullable: false
           minLength: 1
           pattern: '\S'
           description: OCEA PDS resource identifier; it is not the UUID PDS code.
@@ -629,7 +623,6 @@ components:
           description: UUID v4 device identifier observed in matched device responses; the exhaustive format is not established.
         pdsId:
           type: string
-          nullable: false
           minLength: 1
           pattern: '\S'
           description: PDS identifier required to associate the device.
@@ -650,8 +643,7 @@ components:
       properties:
         pdsIds:
           type: array
-          nullable: false
-          items: {type: string, nullable: false, minLength: 1, pattern: '\S'}
+          items: {type: string, minLength: 1, pattern: '\S'}
     DashboardConsumptionList:
       type: array
       items: {$ref: '#/components/schemas/DashboardConsumption'}

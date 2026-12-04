@@ -139,7 +139,6 @@ def test_pds_model_maps_ocea_response() -> None:
     pds = OCEAPds.from_api(
         {
             "id": "pds-cold-1",
-            "code": "code-1",
             "fluide": "EauFroide",
             "emplacement": "Cuisine",
             "typeReleve": "Tele",
@@ -150,7 +149,6 @@ def test_pds_model_maps_ocea_response() -> None:
     assert pds == OCEAPds(
         id="pds-cold-1",
         fluid="EauFroide",
-        code="code-1",
         location="Cuisine",
         reading_type="Tele",
         fce=1.0,
@@ -165,7 +163,6 @@ def test_meter_model_links_pds_and_device() -> None:
             "fluide": "EauFroide",
         },
         {
-            "id": "device-1",
             "pdsId": "pds-cold-1",
             "numeroSerie": "SERIAL-1",
             "datePose": "2023-07-07T00:00:00Z",
@@ -174,7 +171,6 @@ def test_meter_model_links_pds_and_device() -> None:
 
     assert meter.pds.id == "pds-cold-1"
     assert meter.serial_number == "SERIAL-1"
-    assert meter.device_id == "device-1"
     assert meter.identifier == "pds-cold-1"
     assert meter_device_info("local-123", meter)["translation_placeholders"] == {
         "meter_identity": "SERIAL-1 (PDS pds-cold-1)"
@@ -242,7 +238,7 @@ def test_meter_reading_keeps_consumption_metadata() -> None:
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("numeroSerie", 3), ("id", []), ("datePose", False), ("fc", "invalid")],
+    [("numeroSerie", 3), ("datePose", False), ("fc", "invalid")],
 )
 def test_invalid_device_fields_are_explicit_errors(field: str, value: object) -> None:
     """Reject invalid response types without including field values in errors."""
@@ -304,11 +300,9 @@ def test_occupation_missing_end_is_unknown() -> None:
     assert occupation.status(datetime(2026, 1, 1, tzinfo=timezone.utc)) is OccupationStatus.UNKNOWN
 
 
-def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
+def test_used_resource_uuid_v4_values_are_preserved() -> None:
     resident_id = "7bb10000-0000-4000-8000-000000000001"
     dwelling_id = "b6c10000-0000-4000-8000-000000000002"
-    pds_code = "b60585c2-a7f1-4b30-883d-f1cd7883d4ec"
-    device_id = "54d4b598-9126-41f9-8d4e-c5b2223da3c1"
 
     resident = OCEAResident.from_api({
         "resident": {"id": resident_id, "prenom": "Synthetic"},
@@ -320,19 +314,12 @@ def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
     })
     pds = OCEAPds.from_api({
         "id": "ID-796",
-        "code": pds_code,
         "fluide": "EauFroide",
     })
-    meter = OCEAMeter.from_api(
-        {"id": "ID-796", "code": pds_code, "fluide": "EauFroide"},
-        {"id": device_id, "pdsId": "ID-796"},
-    )
 
     assert resident.id == resident_id
     assert resident.dwellings[0].id == dwelling_id
     assert pds.id == "ID-796"
-    assert pds.code == pds_code
-    assert meter.device_id == device_id
 
 
 @pytest.mark.parametrize(
@@ -347,10 +334,12 @@ def test_resource_uuid_v4_values_are_preserved_by_category() -> None:
 def test_technical_resource_identifiers_preserve_non_v4_and_opaque_values(
     identifier: str,
 ) -> None:
-    """Unconfirmed UUID conventions do not invalidate technical identifiers."""
-    pds = OCEAPds.from_api({"id": "ID-796", "code": identifier})
-    meter = OCEAMeter.from_api({"id": "ID-796"}, {"id": identifier, "pdsId": "ID-796"})
-    assert pds.code == meter.device_id == identifier
+    """PDS identifiers remain opaque strings when matching device responses."""
+    meter = OCEAMeter.from_api(
+        {"id": identifier},
+        {"id": [], "pdsId": identifier},
+    )
+    assert meter.pds.id == identifier
 
 
 def test_unused_resource_identifiers_do_not_reject_usable_data() -> None:
@@ -530,11 +519,11 @@ def test_dwelling_display_name_with_localized_labels_and_missing_address() -> No
 
 @pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
 @pytest.mark.parametrize("value", [None, 1, True, [], {}])
-def test_dwelling_location_rejects_non_string_values(key: str, value: object) -> None:
-    with pytest.raises(OCEAApiError, match=f"Invalid dwelling field: {key}"):
-        OCEADwellingDetails.from_api({
-            "local": {"id": "local", "adresse": {}, key: value}
-        })
+def test_dwelling_location_ignores_invalid_optional_values(key: str, value: object) -> None:
+    details = OCEADwellingDetails.from_api({
+        "local": {"id": "local", "adresse": {}, key: value}
+    })
+    assert (details.building, details.floor, details.door_number) == (None, None, None)
 
 
 def test_dwelling_location_preserves_empty_and_missing_values() -> None:
@@ -575,19 +564,6 @@ def test_dwellings_with_same_address_stay_distinct_in_local_id_map() -> None:
     assert first.display_name == second.display_name == "12 rue Exemple, 75000 Paris"
     assert known["second"] is second
     assert len(known) == 2
-
-
-def test_invalid_technical_identifier_is_not_silently_discarded() -> None:
-    with pytest.raises(OCEAApiError):
-        OCEAPds.from_api({"id": "ID-796", "code": 123})
-
-
-def test_optional_meter_identifiers_reject_invalid_supplied_device_id() -> None:
-    with pytest.raises(OCEAApiError):
-        OCEAPds.from_api({"id": "ID-796", "code": ""})
-    assert OCEAPds.from_api({"id": "ID-796", "code": " code "}).code == " code "
-    with pytest.raises(OCEAApiError):
-        OCEAMeter.from_api({"id": "ID-796"}, {"id": "", "pdsId": "ID-796"})
 
 
 @pytest.mark.parametrize("device", [{}, {"pdsId": None}, {"pdsId": "other"}])
@@ -651,9 +627,24 @@ def test_dwelling_address(data: dict[str, object], expected: OCEAAddress) -> Non
 
 @pytest.mark.parametrize("key", ["numeroRue", "complement", "codePostal", "ville", "pays"])
 @pytest.mark.parametrize("value", [None, 7, True, [], {}])
-def test_dwelling_address_rejects_non_string_fields(key: str, value: object) -> None:
-    with pytest.raises(OCEAApiError):
-        OCEADwellingDetails.from_api({"local": {"id": "local", "adresse": {key: value}}})
+def test_dwelling_address_ignores_invalid_optional_fields(key: str, value: object) -> None:
+    details = OCEADwellingDetails.from_api({
+        "local": {"id": "local", "adresse": {key: value}}
+    })
+    assert details.address == OCEAAddress()
+
+
+def test_unused_meter_metadata_is_ignored() -> None:
+    pds = OCEAPds.from_api({"id": "ID-796", "fluide": "EauFroide", "code": 123})
+    device = OCEADeviceData.from_api({"id": [], "pdsId": "ID-796"})
+    meter = OCEAMeter.from_api(
+        {"id": "ID-796", "fluide": "EauFroide", "code": {}},
+        {"id": [], "pdsId": "ID-796"},
+    )
+
+    assert pds == OCEAPds(id="ID-796", fluid="EauFroide")
+    assert device.pds_id == "ID-796"
+    assert meter == OCEAMeter(pds=OCEAPds(id="ID-796", fluid="EauFroide"))
 
 
 def test_invalid_occupations_do_not_hide_valid_dwellings() -> None:
@@ -668,7 +659,6 @@ def test_invalid_occupations_do_not_hide_valid_dwellings() -> None:
     "data", [
         {}, {"local": {}}, {"local": {"id": "local", "adresse": None}},
         {"local": {"id": "local", "adresse": []}},
-        {"local": {"id": "local", "adresse": {"ville": []}}},
     ]
 )
 def test_invalid_dwelling_details_raise(data: dict[str, object]) -> None:

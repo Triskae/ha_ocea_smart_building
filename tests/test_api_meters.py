@@ -603,7 +603,7 @@ async def test_invalid_leak_estimate_is_isolated_for_all_types(
     ("method", "fixture", "invalid"),
     [
         ("pds", "pds/list-response.json", {"id": None}),
-        ("appareils", "devices/pds-lookup-response.json", {"id": None, "pdsId": "pds"}),
+        ("appareils", "devices/pds-lookup-response.json", {"id": None, "pdsId": None}),
         ("appareils", "devices/pds-lookup-response.json", {"pdsId": 123}),
     ],
 )
@@ -611,6 +611,8 @@ async def test_invalid_list_item_does_not_hide_observed_item(
     aiohttp_server, monkeypatch, caplog, method, fixture, invalid
 ):
     observed = json.loads((FIXTURES / fixture).read_text())
+    if method == "appareils":
+        observed.append({"id": None, "pdsId": "pds"})
 
     async def handler(request):
         return web.json_response([invalid, None, *observed])
