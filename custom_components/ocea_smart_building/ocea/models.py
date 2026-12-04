@@ -268,7 +268,7 @@ def _optional_decimal(value: object) -> Decimal | None:
     return result
 
 
-def _reading_date(value: object) -> date | datetime | None:
+def parse_reading_date(value: object) -> date | datetime | None:
     """Parse a day or an instant, interpreting naive timestamps in Paris."""
     if not isinstance(value, str):
         return None
@@ -299,7 +299,7 @@ def _reading_date(value: object) -> date | datetime | None:
 def _consumption_data(item: OCEAConsumptionItem) -> OCEAConsumptionDataItem:
     """Convert a validated item without assuming unknown variants are invalid."""
     common = (
-        _reading_date(item.get("date")),
+        parse_reading_date(item.get("date")),
         _decimal(item.get("valeur")),
         item.get("consentement"),
         item.get("type"),

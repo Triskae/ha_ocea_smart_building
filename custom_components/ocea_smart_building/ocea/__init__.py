@@ -6,6 +6,7 @@ from .exceptions import (
     OCEAAuthError,
     OCEADataError,
     OCEAResidentIdentityError,
+    is_temporary_api_error,
 )
 from .models import (
     OccupationStatus,
@@ -32,4 +33,5 @@ __all__ = [
     "OCEAResident",
     "OCEAResidentIdentityError",
     "OccupationStatus",
+    "is_temporary_api_error",
 ]

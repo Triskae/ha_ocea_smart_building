@@ -45,6 +45,7 @@ from .ocea import (
     OCEADataError,
     OCEADwelling,
     OCEAResidentIdentityError,
+    is_temporary_api_error,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -255,7 +256,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         session.detach()
         if err.status == 401:
             raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
-        if err.status is None or err.status == 429 or err.status >= 500:
+        if is_temporary_api_error(err):
             raise ConfigEntryNotReady("OCEA account authentication unavailable") from err
         raise ConfigEntryError("OCEA account authentication could not be verified") from err
     except (ClientError, TimeoutError) as err:
@@ -329,7 +330,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
             except OCEAApiError as err:
                 if err.status == 401:
                     raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
-                if err.status is None or err.status in (408, 429) or err.status >= 500:
+                if is_temporary_api_error(err):
                     retry_discovery = True
                     temporary_failure |= reference.id in configured_ids
                     _LOGGER.warning("Unable to load an OCEA dwelling; discovery will be retried")

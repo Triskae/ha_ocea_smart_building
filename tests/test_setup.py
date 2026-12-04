@@ -914,6 +914,23 @@ async def test_all_permanent_dwelling_errors_load_account_without_retry(hass: Ho
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_malformed_dwelling_response_retries_setup(hass: HomeAssistant) -> None:
+    """A malformed JSON body is temporary even when its HTTP status is 200."""
+    entry = _account_entry()
+    entry.add_to_hass(hass)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_resident.return_value = _resident_for(entry)
+    client.get_dwelling_details.side_effect = OCEAApiError(
+        "Invalid API JSON response"
+    )
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", return_value=client),
+        pytest.raises(ConfigEntryNotReady),
+    ):
+        await async_setup_entry(hass, entry)
+
+
 async def test_unconfigured_temporary_failure_does_not_retry_whole_setup(
     hass: HomeAssistant,
 ) -> None:

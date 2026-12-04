@@ -45,6 +45,7 @@ from .ocea import (
     OCEADwellingReference,
     OCEAResident,
     OCEAResidentIdentityError,
+    is_temporary_api_error,
 )
 from .presentation import format_dwelling_selection_label, format_dwelling_title
 
@@ -71,11 +72,7 @@ async def _accessible_dwellings(
         except OCEADataError:
             _LOGGER.warning("Ignoring an OCEA dwelling with invalid access data")
         except OCEAApiError as err:
-            if (
-                err.status is None
-                or err.status in (401, 408, 429)
-                or err.status >= 500
-            ):
+            if err.status == 401 or is_temporary_api_error(err):
                 raise
             _LOGGER.warning("An OCEA dwelling is inaccessible (HTTP %s)", err.status)
         else:
@@ -95,11 +92,7 @@ async def _known_dwellings(
         except OCEADataError:
             _LOGGER.warning("Ignoring an invalid OCEA dwelling")
         except OCEAApiError as err:
-            if (
-                err.status is None
-                or err.status in (401, 408, 429)
-                or err.status >= 500
-            ):
+            if err.status == 401 or is_temporary_api_error(err):
                 raise
             _LOGGER.warning("An OCEA dwelling is inaccessible (HTTP %s)", err.status)
     return known

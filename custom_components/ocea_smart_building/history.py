@@ -38,7 +38,11 @@ from .coordinator import (
 )
 from .ocea import OCEAApiClient, OCEAApiError, OCEAAuthError, OCEAMeter, OCEAResident
 from .ocea.const import OCEA_TIME_ZONE
-from .ocea.models import OCEAConsumptionRequest, OCEAConsumptionSeries, _reading_date
+from .ocea.models import (
+    OCEAConsumptionRequest,
+    OCEAConsumptionSeries,
+    parse_reading_date,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _CHUNK_DAYS: Final = 90
@@ -236,7 +240,7 @@ def _parse_daily_response(
             continue
         if raw_item.get("consentement") is False:
             raise OCEAApiError("OCEA does not provide consent for daily consumption")
-        parsed_date = _reading_date(raw_item.get("date"))
+        parsed_date = parse_reading_date(raw_item.get("date"))
         if parsed_date is None:
             continue
         day = consumption_day(parsed_date)

@@ -27,6 +27,7 @@ from .ocea import (
     OCEADataError,
     OCEADwelling,
     OCEAMeter,
+    is_temporary_api_error,
 )
 from .ocea.const import OCEA_TIME_ZONE
 from .ocea.models import (
@@ -178,7 +179,7 @@ def _as_update_error(err: Exception) -> Exception:
     if isinstance(err, OCEAApiError):
         if err.status == 401:
             return ConfigEntryAuthFailed("OCEA account authentication failed")
-        if err.status is not None and err.status not in (408, 429) and err.status < 500:
+        if not is_temporary_api_error(err):
             return ConfigEntryError(f"OCEA dwelling request failed: HTTP {err.status}")
         return UpdateFailed(f"Error fetching data: {err}")
     if isinstance(err, (ClientError, TimeoutError)):

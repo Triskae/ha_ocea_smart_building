@@ -13,7 +13,12 @@ import pytest
 from aiohttp import web
 
 from custom_components.ocea_smart_building.const import UA
-from custom_components.ocea_smart_building.ocea import OCEAApiClient, OCEAApiError
+from custom_components.ocea_smart_building.ocea import (
+    OCEAApiClient,
+    OCEAApiError,
+    OCEADataError,
+    is_temporary_api_error,
+)
 from custom_components.ocea_smart_building.ocea.models import (
     OCEAGenericConsumptionData,
     OCEARfcConsumptionData,
@@ -255,6 +260,27 @@ async def test_invalid_json_does_not_expose_response_body(aiohttp_server, monkey
         with pytest.raises(OCEAApiError, match="Invalid API JSON response") as error:
             await client._api_request("GET", "/test")
     assert "private resident data" not in str(error.value)
+    assert error.value.status is None
+    assert not isinstance(error.value, OCEADataError)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (OCEAApiError("unavailable"), True),
+        (OCEAApiError("timeout", status=408), True),
+        (OCEAApiError("rate limited", status=429), True),
+        (OCEAApiError("server error", status=503), True),
+        (OCEAApiError("unauthorized", status=401), False),
+        (OCEAApiError("bad request", status=400), False),
+        (OCEADataError("invalid response"), False),
+    ],
+)
+def test_temporary_api_error_classification(
+    error: OCEAApiError, expected: bool
+) -> None:
+    """Retry communication failures but not invalid data or client errors."""
+    assert is_temporary_api_error(error) is expected
 
 
 async def test_one_client_targets_explicit_encoded_identifiers(aiohttp_server, monkeypatch):

@@ -108,7 +108,7 @@ class OCEAApiClient:
                     try:
                         result: object = await response.json(content_type=None)
                     except (JSONDecodeError, UnicodeDecodeError) as err:
-                        raise OCEADataError("Invalid API JSON response") from err
+                        raise OCEAApiError("Invalid API JSON response") from err
                     if diagnostic is not None and _LOGGER.isEnabledFor(logging.DEBUG):
                         self._log_response(diagnostic, result)
                     return result
