@@ -34,11 +34,15 @@ from .coordinator import (
     OCEADailyConsumption,
     OCEADataUpdateCoordinator,
     OCEAMeterReading,
-    daily_consumptions_from_series,
+    consumption_day,
 )
 from .ocea import OCEAApiClient, OCEAApiError, OCEAAuthError, OCEAMeter, OCEAResident
 from .ocea.const import OCEA_TIME_ZONE
-from .ocea.models import OCEAConsumptionRequest, OCEAConsumptionSeries
+from .ocea.models import (
+    OCEAConsumptionRequest,
+    OCEAConsumptionSeries,
+    parse_reading_date,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _CHUNK_DAYS: Final = 90
@@ -55,6 +59,11 @@ _RESTORE_STATISTICS_LIMIT: Final = 100_000
 def history_store(hass: HomeAssistant, storage_key: str) -> Store[dict[str, object]]:
     """Create the private store of historical readings for a storage key."""
     return Store(hass, 1, f"{DOMAIN}_history.{storage_key}", private=True, atomic_writes=True)
+
+
+def history_storage_key(local_id: str) -> str:
+    """Return a stable, dwelling-scoped Store key without exposing its identifier."""
+    return sha256(local_id.encode()).hexdigest()
 
 
 @dataclass(slots=True)
@@ -90,7 +99,7 @@ def _occupation_start(
     """Find the unique current occupation for the configured dwelling."""
     matching: list[date] = []
     for dwelling in resident.dwellings:
-        if dwelling.local_id != local_id:
+        if dwelling.id != local_id:
             continue
         for occupation in dwelling.occupations:
             if occupation.start is None or (
@@ -215,26 +224,44 @@ def _decimal_value(value: object) -> Decimal:
 
 
 def _parse_daily_response(
-    response: OCEAConsumptionSeries, expected_unit: str
-) -> tuple[OCEADailyConsumption, ...]:
-    """Validate a daily response without assuming missing values are zero."""
+    response: OCEAConsumptionSeries,
+    expected_unit: str,
+    period: tuple[date, date] | None = None,
+) -> tuple[tuple[OCEADailyConsumption, ...], bool]:
+    """Validate a daily response and retain individually valid readings."""
     if response.unit != expected_unit:
         raise OCEAApiError("Unsupported daily consumption unit")
-    items = daily_consumptions_from_series(response)
-    if items is None:
+    raw_items = response.raw.get("consommations")
+    if not isinstance(raw_items, list):
         raise OCEAApiError("Invalid daily consumption list")
-    readings: list[OCEADailyConsumption] = []
     seen: set[date] = set()
-    for item in items:
-        if item.consent is False:
+    for raw_item in raw_items:
+        if not isinstance(raw_item, dict):
+            continue
+        if raw_item.get("consentement") is False:
             raise OCEAApiError("OCEA does not provide consent for daily consumption")
-        if item.day in seen:
+        parsed_date = parse_reading_date(raw_item.get("date"))
+        if parsed_date is None:
+            continue
+        day = consumption_day(parsed_date)
+        if day in seen:
             raise OCEAApiError("Duplicate daily consumption date")
-        if not item.value.is_finite() or item.value < 0:
-            raise OCEAApiError("Invalid daily consumption value")
-        seen.add(item.day)
-        readings.append(item)
-    return tuple(readings)
+        if period is not None and not period[0] <= day <= period[1]:
+            raise OCEAApiError("Daily consumption lies outside the requested period")
+        seen.add(day)
+    readings: list[OCEADailyConsumption] = []
+    complete = response.complete
+    for item in response.items:
+        if (
+            item.date is None
+            or item.value is None
+            or not item.value.is_finite()
+            or item.value < 0
+        ):
+            complete = False
+            continue
+        readings.append(OCEADailyConsumption(consumption_day(item.date), item.value, item.consent))
+    return tuple(readings), complete
 
 
 def _current_daily_readings(
@@ -623,7 +650,13 @@ class OCEAHistoryManager:
             self._set_global_retry(now)
             _LOGGER.warning("Unable to synchronize OCEA consumption history: %s", err)
             return
-        except (OCEAAuthError, ClientError, TimeoutError, OSError):
+        except OCEAAuthError:
+            if self.coordinator.config_entry:
+                self.coordinator.config_entry.async_start_reauth_if_available(self.hass)
+            self._set_global_retry(now)
+            _LOGGER.warning("Unable to authenticate while synchronizing OCEA history")
+            return
+        except (ClientError, TimeoutError, OSError):
             self._set_global_retry(now)
             _LOGGER.warning("Unable to synchronize OCEA consumption history")
             return
@@ -684,6 +717,8 @@ class OCEAHistoryManager:
             else:
                 raise error
         if authentication_failed:
+            if self.coordinator.config_entry:
+                self.coordinator.config_entry.async_start_reauth_if_available(self.hass)
             self._set_global_retry(now)
             return
 
@@ -800,6 +835,7 @@ class OCEAHistoryManager:
             and (history.next_request is None or now >= history.next_request)
         ):
             try:
+                complete = True
                 if (
                     advance_cursor
                     and request_start >= today.replace(day=1)
@@ -826,7 +862,9 @@ class OCEAHistoryManager:
                                 response = await self.client.get_dwelling_consumption(
                                     self.local_id, fluid, payload
                                 )
-                            items = _parse_daily_response(response, expected_unit)
+                            items, complete = _parse_daily_response(
+                                response, expected_unit, (request_start, end)
+                            )
                         except OCEAApiError as err:
                             if err.status != 413 or request_start >= end:
                                 raise
@@ -848,7 +886,10 @@ class OCEAHistoryManager:
                     )
                 for item in items:
                     history.days[item.day] = item.value
-                if advance_cursor:
+                if not complete:
+                    self._set_retry(history, now)
+                    _LOGGER.warning("Incomplete OCEA history period; scheduling a retry")
+                elif advance_cursor:
                     history.cursor = end + timedelta(days=1)
                 elif older_recheck:
                     next_recheck = end + timedelta(days=1)
@@ -859,8 +900,9 @@ class OCEAHistoryManager:
                         else next_recheck
                     )
                     history.last_old_recheck = today
-                history.retry_count = 0
-                history.next_request = None
+                if complete:
+                    history.retry_count = 0
+                    history.next_request = None
             except OCEAApiError as err:
                 self._set_retry(history, now)
                 _LOGGER.warning("Unable to retrieve one OCEA history period: %s", err)

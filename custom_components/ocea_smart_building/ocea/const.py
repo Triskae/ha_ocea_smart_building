@@ -3,6 +3,7 @@
 from zoneinfo import ZoneInfo
 
 OCEA_TIME_ZONE = ZoneInfo("Europe/Paris")
+MAX_CONCURRENT_API_REQUESTS = 3
 
 # Azure AD B2C
 B2C_TENANT = "osbespaceresident"

@@ -29,22 +29,38 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, SystemHealthValue
     }
 
     entries: list[OCEAConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
-    if entries:
-        coordinators = [entry.runtime_data for entry in entries]
-        info["last_update_success"] = all(
-            coordinator.last_update_success for coordinator in coordinators
+    dwellings = [
+        dwelling
+        for entry in entries
+        for dwelling in entry.runtime_data.dwellings.values()
+    ]
+    missing_dwellings = sum(
+        len(entry.subentries.keys() - entry.runtime_data.dwellings.keys())
+        for entry in entries
+    )
+    if dwellings or missing_dwellings:
+        info["last_update_success"] = not missing_dwellings and all(
+            dwelling.coordinator.last_update_success for dwelling in dwellings
         )
+        info["dwelling_count"] = len(dwellings) + missing_dwellings
+        available_dwellings = sum(
+            dwelling.coordinator.last_update_success for dwelling in dwellings
+        )
+        info["dwellings_available"] = available_dwellings
+        info["dwellings_unavailable"] = len(dwellings) + missing_dwellings - available_dwellings
 
-        data_coordinators = [
-            coordinator for coordinator in coordinators if coordinator.data is not None
+        data_dwellings = [
+            dwelling for dwelling in dwellings if dwelling.coordinator.data is not None
         ]
-        if data_coordinators:
-            meter_count = sum(len(coordinator.data.meters) for coordinator in data_coordinators)
+        if data_dwellings:
+            meter_count = sum(
+                len(dwelling.coordinator.data.meters) for dwelling in data_dwellings
+            )
             available_readings = sum(
                 reading.value is not None
-                for coordinator in data_coordinators
-                if coordinator.last_update_success
-                for reading in coordinator.data.meters.values()
+                for dwelling in data_dwellings
+                if dwelling.coordinator.last_update_success
+                for reading in dwelling.coordinator.data.meters.values()
             )
             info["meter_count"] = meter_count
             info["meter_readings_available"] = available_readings

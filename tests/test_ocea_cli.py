@@ -368,12 +368,13 @@ def test_missing_days_only_include_completed_days(start, end, today, dates, mess
         assert message in output
 
 
-def test_missing_pds_identifier_does_not_stop_later_pds(monkeypatch, capsys, caplog):
+@pytest.mark.parametrize("invalid", [{}, {"id": None}, {"id": "  "}, {"id": 123}])
+def test_missing_pds_identifier_does_not_stop_later_pds(monkeypatch, capsys, caplog, invalid):
     """Malformed discovery data is reported while valid PDS are still processed."""
     session = mock_cli_session(monkeypatch, [
         response({"occupations": [{"logementId": "local"}]}),
         response([]),
-        response([{"fluide": "Cetc"}, {"id": "pds-2", "fluide": "Cetc"}]),
+        response([{**invalid, "fluide": "Cetc"}, {"id": "pds-2", "fluide": "Cetc"}]),
         response({"unite": "kWh", "consommations": [{"date": "2026-02-01", "valeur": 1}]}),
     ])
     assert ocea_cli.main(cli_args(date(2026, 2, 1), date(2026, 2, 1))) == 1

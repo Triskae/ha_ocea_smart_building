@@ -20,15 +20,18 @@ from custom_components.ocea_smart_building.const import CONF_LOCAL_ID, DOMAIN
 from custom_components.ocea_smart_building.coordinator import (
     OCEAData,
     OCEADataUpdateCoordinator,
+    OCEADwellingRuntime,
     OCEAMeterReading,
     _as_update_error,
     _build_meter_data,
     _current_month_payload,
 )
 from custom_components.ocea_smart_building.ocea import (
+    OCEAAddress,
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
+    OCEADwelling,
     OCEAMeter,
 )
 from custom_components.ocea_smart_building.ocea.models import (
@@ -41,13 +44,14 @@ from custom_components.ocea_smart_building.sensor import (
     SENSOR_TYPES,
     OCEAMeterSensor,
 )
+from tests.dwelling_helpers import dwelling_details, dwelling_model
 
 
 def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator:
     """Create a coordinator bound to an actual config entry."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
     entry.add_to_hass(hass)
-    coordinator = OCEADataUpdateCoordinator(hass, client, entry, local_id="local-123")
+    coordinator = OCEADataUpdateCoordinator(hass, client, entry, dwelling_model("local-123"))
     assert coordinator.config_entry is entry
     return coordinator
 
@@ -127,6 +131,7 @@ async def test_coordinator_uses_ocea_timezone(
 ) -> None:
     """Test current-month boundaries follow OCEA's Paris calendar."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-cold-1", "fluide": "EauFroide"}),
@@ -153,6 +158,7 @@ async def test_coordinator_uses_ocea_timezone(
 async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     """Use the explicitly configured dwelling instead of reading it from the entry."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-cold-1", "fluide": "EauFroide"}),
@@ -164,7 +170,7 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "entry-local"})
     entry.add_to_hass(hass)
     coordinator = OCEADataUpdateCoordinator(
-        hass, client, entry, local_id="injected-local"
+        hass, client, entry, dwelling_model("injected-local")
     )
 
     await coordinator._async_setup()
@@ -182,6 +188,7 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
 async def test_coordinator_normalizes_cetc_consumption(hass: HomeAssistant) -> None:
     """Test the Cetc API code is normalized for the heating sensor."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "12,34"}),
         OCEADashboardData.from_api({"fluide": "EauChaude", "valeur": "5,67"}),
@@ -222,6 +229,7 @@ async def test_coordinator_keeps_consumption_separate_per_pds(
 ) -> None:
     """Test two points of the same fluid produce independent meter data."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "1,14"}),
     ]
@@ -256,6 +264,7 @@ async def test_coordinator_ignores_metadata_for_unsupported_points(
 ) -> None:
     """Unselected PDS and devices do not fail validation of supported meters."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "water", "fluide": "EauFroide"}),
@@ -272,6 +281,41 @@ async def test_coordinator_ignores_metadata_for_unsupported_points(
 
     assert set(data.meters) == {"water"}
     client.get_appareils.assert_awaited_once_with({"pdsIds": ["water"]})
+
+
+async def test_discovery_isolates_invalid_pds_and_device_metadata(
+    hass: HomeAssistant,
+) -> None:
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_pds.return_value = [
+        OCEAPdsData.from_api({"id": "pds-a", "fluide": "EauFroide", "fce": "invalid"}),
+        OCEAPdsData.from_api({"id": "pds-b", "fluide": "EauFroide"}),
+        OCEAPdsData.from_api({"id": "pds-c", "fluide": "EauFroide"}),
+    ]
+    client.get_appareils.return_value = [
+        OCEADeviceData.from_api({"pdsId": "pds-b", "numeroSerie": 42}),
+        OCEADeviceData.from_api({"pdsId": "pds-c", "numeroSerie": "REDACTED"}),
+    ]
+    meters = await _coordinator(hass, client)._discover_meters()
+    assert set(meters) == {"pds-b", "pds-c"}
+    assert meters["pds-b"].serial_number is None
+    assert meters["pds-c"].serial_number == "REDACTED"
+
+
+def test_partial_series_never_reports_stale_latest_metadata() -> None:
+    meter = OCEAMeter.from_api({"id": "pds", "fluide": "EauFroide"}, None)
+    series = OCEAConsumptionSeries.from_api({
+        "unite": "m3",
+        "consommations": [
+            {"date": "2024-01-03", "valeur": 0.2, "fuiteEstimee": 0.1},
+            {"date": "2024-01-04", "valeur": 0.3, "consentement": "invalid"},
+        ],
+    })
+    reading = _build_meter_data(meter, series)
+    assert reading.value == Decimal("0.2")
+    assert reading.latest_date is None
+    assert reading.estimated_leak is None
+    assert reading.daily_consumptions is None
 
 
 def test_meter_data_builder_keeps_latest_leak_estimate() -> None:
@@ -463,6 +507,7 @@ async def test_coordinator_isolates_malformed_meter_response(
 ) -> None:
     """Test malformed meter data does not discard other meter readings or totals."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "1,14"}),
     ]
@@ -490,6 +535,7 @@ async def test_coordinator_discovers_meters_only_once(
 ) -> None:
     """Test PDS metadata is cached while values continue to refresh."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-cold-1", "fluide": "EauFroide"}),
@@ -518,6 +564,7 @@ async def test_coordinator_keeps_other_meters_when_one_fails(
 ) -> None:
     """Test one PDS failure does not discard other meter data or totals."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = [
         OCEADashboardData.from_api({"fluide": "EauFroide", "valeur": "1,14"}),
     ]
@@ -546,6 +593,7 @@ async def test_coordinator_does_not_log_meter_details(
 ) -> None:
     """Test coordinator logs do not contain PDS or serial identifiers."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_consumptions.return_value = []
     client.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds-secret", "fluide": "EauFroide"}),
@@ -608,8 +656,29 @@ async def test_coordinator_setup_maps_auth_error_to_reauth(
 ) -> None:
     """Test a rejected discovery requests reauthentication."""
     client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
     client.get_pds.side_effect = OCEAAuthError("rejected")
     coordinator = _coordinator(hass, client)
 
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_setup()
+
+
+async def test_coordinator_uses_resolved_dwelling(hass: HomeAssistant) -> None:
+    """The coordinator never discovers or reconstructs its dwelling."""
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_details.side_effect = dwelling_details
+    client.get_pds.return_value = []
+    client.get_appareils.return_value = []
+    client.get_consumptions.return_value = []
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
+    entry.add_to_hass(hass)
+    dwelling = OCEADwelling("local-123", OCEAAddress(city="Paris"), ())
+    coordinator = OCEADataUpdateCoordinator(hass, client, entry, dwelling)
+    await coordinator._async_setup()
+    await coordinator._async_update_data()
+
+    assert coordinator.dwelling is dwelling
+    client.get_dwelling_details.assert_not_awaited()
+    runtime = OCEADwellingRuntime("sub", dwelling, coordinator, Mock())
+    assert runtime.dwelling is dwelling

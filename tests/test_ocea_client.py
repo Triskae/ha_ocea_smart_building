@@ -20,6 +20,7 @@ from custom_components.ocea_smart_building.ocea import (
     OCEADwellingDetails,
     OCEAResident,
 )
+from custom_components.ocea_smart_building.ocea.const import MAX_CONCURRENT_API_REQUESTS
 
 pytestmark = pytest.mark.usefixtures("local_http_only")
 
@@ -50,7 +51,10 @@ async def _server(aiohttp_server, monkeypatch, state):
     async def confirmed(request):
         state["confirmed_path"] = request.raw_path
         location = state.get("location", "http://example.test/#code=code-placeholder")
-        return web.Response(status=302, headers={"Location": location} if location else {})
+        return web.Response(
+            status=state.get("confirmed_status", 302),
+            headers={"Location": location} if location else {},
+        )
 
     async def token(request):
         form = dict(await request.post())
@@ -66,15 +70,27 @@ async def _server(aiohttp_server, monkeypatch, state):
         )
 
     async def api(request):
-        state.setdefault("raw_paths", []).append(request.raw_path)
-        state.setdefault("requests", []).append(
-            (request.method, request.path, request.headers.get("Authorization"))
+        state["active_requests"] = state.get("active_requests", 0) + 1
+        state["max_active_requests"] = max(
+            state.get("max_active_requests", 0), state["active_requests"]
         )
-        if request.method == "POST":
-            state["payload"] = await request.json()
-        statuses = state.get("api_statuses", [])
-        status = statuses.pop(0) if statuses else 200
-        return web.json_response(state.get("api_response", {"resident": {}, "occupations": []}), status=status)
+        try:
+            if delay := state.get("api_delay"):
+                await asyncio.sleep(delay)
+            state.setdefault("raw_paths", []).append(request.raw_path)
+            state.setdefault("requests", []).append(
+                (request.method, request.path, request.headers.get("Authorization"))
+            )
+            if request.method == "POST":
+                state["payload"] = await request.json()
+            statuses = state.get("api_statuses", [])
+            status = statuses.pop(0) if statuses else 200
+            return web.json_response(
+                state.get("api_response", {"resident": {"id": "resident-id"}, "occupations": []}),
+                status=status,
+            )
+        finally:
+            state["active_requests"] -= 1
 
     app = web.Application()
     app.router.add_get("/authorize", authorize)
@@ -110,7 +126,7 @@ async def test_validate_credentials_preserves_b2c_flow(aiohttp_server, monkeypat
         client = _client(session)
         assert await client.validate_credentials() is None
         assert state.get("requests", []) == []
-        assert await client.get_resident() == OCEAResident(name="", dwellings=())
+        assert await client.get_resident() == OCEAResident(name="", dwellings=(), id="resident-id")
         assert not session.closed
 
     assert state["login_path"].endswith("?tx=StateProperties=abc==&p=B2C_1A_SIGNUP_SIGNIN")
@@ -125,6 +141,20 @@ async def test_validate_credentials_preserves_b2c_flow(aiohttp_server, monkeypat
     assert state["authorize"]["code_challenge"] == base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
     assert state["requests"] == [("GET", "/api/v1/resident", "Bearer token-placeholder")]
     assert len(state["token_forms"]) == 1
+
+
+@pytest.mark.parametrize("stage", ["login_status", "confirmed_status", "token_status"])
+@pytest.mark.parametrize("status", [429, 500])
+async def test_temporary_b2c_failure_is_not_invalid_credentials(
+    aiohttp_server, monkeypatch, stage: str, status: int
+) -> None:
+    """Keep transient authentication-service failures distinct from rejection."""
+    state = {stage: status}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as session:
+        with pytest.raises(OCEAApiError) as error:
+            await _client(session).validate_credentials()
+    assert error.value.status == status
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
@@ -199,6 +229,25 @@ async def test_concurrent_initial_requests_share_authentication(
     assert len(state["requests"]) == 2
 
 
+async def test_api_requests_share_a_client_wide_concurrency_limit(
+    aiohttp_server, monkeypatch
+):
+    """Concurrent requests from all dwellings share the client limit."""
+    state = {"api_delay": 0.01}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession() as session:
+        client = _client(session)
+        client._auth._access_token = "token-placeholder"
+        await asyncio.gather(
+            *(
+                client._api_request("GET", "/api/test")
+                for _ in range(MAX_CONCURRENT_API_REQUESTS * 2 + 1)
+            )
+        )
+
+    assert state["max_active_requests"] == MAX_CONCURRENT_API_REQUESTS
+
+
 @pytest.mark.parametrize(
     ("state", "error"),
     [
@@ -239,6 +288,24 @@ async def test_failed_refresh_falls_back_to_full_authentication(aiohttp_server, 
         await client._auth.refresh_access_token()
         client._auth.authenticate.assert_awaited_once()
         assert client._auth._refresh_token is None
+
+
+@pytest.mark.parametrize("status", [429, 500])
+async def test_temporary_refresh_failure_preserves_refresh_token(
+    aiohttp_server, monkeypatch, status: int
+) -> None:
+    """A temporary service failure must not discard the refresh token."""
+    state = {"refresh_status": status}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession() as session:
+        client = _client(session)
+        client._auth._refresh_token = "refresh-placeholder"
+        client._auth.authenticate = AsyncMock()
+        with pytest.raises(OCEAApiError) as error:
+            await client._auth.refresh_access_token()
+        assert error.value.status == status
+        assert client._auth._refresh_token == "refresh-placeholder"
+        client._auth.authenticate.assert_not_awaited()
 
 
 async def test_refresh_without_refresh_token_authenticates():
@@ -312,7 +379,10 @@ async def test_dwelling_and_pds_ids_are_escaped_in_paths(aiohttp_server, monkeyp
 
 async def test_dwelling_consumption_contract(aiohttp_server, monkeypatch):
     """Fetch advertised fluids and a dated aggregate using escaped path segments."""
-    state = {"api_response": {"fluidesRestitues": [{"fluide": "EauFroide"}]}}
+    state = {"api_response": {
+        "local": {"id": "local/one", "adresse": {}},
+        "fluidesRestitues": [{"fluide": "EauFroide"}],
+    }}
     await _server(aiohttp_server, monkeypatch, state)
     payload = {"debut": "2024-01-01", "fin": "2024-01-02", "granularity": "Day"}
     async with aiohttp.ClientSession() as session:
@@ -342,7 +412,7 @@ async def test_dwelling_consumption_contract(aiohttp_server, monkeypatch):
 )
 async def test_invalid_dwelling_fluids(aiohttp_server, monkeypatch, response):
     """Do not treat malformed fluid discovery as an empty dwelling."""
-    state = {"api_response": response}
+    state = {"api_response": {"local": {"id": "local", "adresse": {}}, **response}}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession() as session:
         client = _client(session)
@@ -358,26 +428,46 @@ async def test_dwelling_access_and_details(aiohttp_server, monkeypatch):
         client = _client(session)
         client._auth._access_token = "token-placeholder"
         await client.check_dwelling_access("other-local")
-        state["api_response"] = {"local": {"adresse": {
-            "numeroRue": "9",
-            "complement": "Unit B",
-            "ville": "Example",
-            "codePostal": "12345",
-            "pays": "Country",
-        }}}
+        state["api_response"] = {"local": {
+            "id": "other-local", "batiment": "B", "etage": "02", "numeroPorte": "A1",
+            "adresse": {
+                "numeroRue": "9",
+                "complement": "Unit B",
+                "ville": "Example",
+                "codePostal": "12345",
+                "pays": "Country",
+            },
+        }}
         assert await client.get_dwelling_details("other-local") == OCEADwellingDetails(
+            id="other-local",
             address=OCEAAddress(
                 street_number="9",
                 complement="Unit B",
                 postal_code="12345",
                 city="Example",
                 country="Country",
-            )
+            ),
+            building="B",
+            floor="02",
+            door_number="A1",
         )
     assert [request[1] for request in state["requests"]] == [
         "/api/v1/local/other-local/dashboard/consos",
         "/api/v1/local/other-local",
     ]
+
+
+@pytest.mark.parametrize("method", ["get_dwelling_details", "get_dwelling_fluids"])
+async def test_dwelling_response_identity_must_match_request(aiohttp_server, monkeypatch, method):
+    state = {"api_response": {
+        "local": {"id": "different", "adresse": {}}, "fluidesRestitues": []
+    }}
+    await _server(aiohttp_server, monkeypatch, state)
+    async with aiohttp.ClientSession() as session:
+        client = _client(session)
+        client._auth._access_token = "token-placeholder"
+        with pytest.raises(OCEAApiError, match="does not match"):
+            await getattr(client, method)("local")
 
 
 @pytest.mark.parametrize(
@@ -410,13 +500,13 @@ async def test_first_api_call_authenticates_when_token_is_missing(aiohttp_server
     state = {}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as session:
-        assert await _client(session).get_resident() == OCEAResident(name="", dwellings=())
+        assert await _client(session).get_resident() == OCEAResident(name="", dwellings=(), id="resident-id")
     assert state["requests"][0][2] == "Bearer token-placeholder"
 
 
 async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch):
     state = {"api_response": {
-        "resident": {"prenom": "Synthetic"},
+        "resident": {"id": "resident-id", "prenom": "Synthetic"},
         "occupations": [{"logementId": "synthetic-dwelling"}],
     }}
     await _server(aiohttp_server, monkeypatch, state)
@@ -425,17 +515,20 @@ async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch)
         client._auth._access_token = "token-placeholder"
         resident = await client.get_resident()
     assert resident.name == "Synthetic"
-    assert [dwelling.local_id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
+    assert [dwelling.id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
 
 
-async def test_get_resident_rejects_invalid_occupation(aiohttp_server, monkeypatch):
-    state = {"api_response": {"occupations": [{"logementId": None}]}}
+async def test_get_resident_isolates_invalid_occupation(aiohttp_server, monkeypatch):
+    state = {"api_response": {
+        "resident": {"id": "resident-id"},
+        "occupations": [{"logementId": None}, {"logementId": "synthetic-dwelling"}],
+    }}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession() as session:
         client = _client(session)
         client._auth._access_token = "token-placeholder"
-        with pytest.raises(OCEAApiError, match="Invalid dwelling identifier"):
-            await client.get_resident()
+        resident = await client.get_resident()
+    assert [dwelling.id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
 
 
 async def test_refresh_updates_rotated_refresh_token(aiohttp_server, monkeypatch):

@@ -6,11 +6,12 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientSession
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -19,7 +20,15 @@ from .const import (
     DOMAIN,
     PDS_FLUID_METADATA,
 )
-from .ocea import OCEAApiClient, OCEAApiError, OCEAAuthError, OCEAMeter
+from .ocea import (
+    OCEAApiClient,
+    OCEAApiError,
+    OCEAAuthError,
+    OCEADataError,
+    OCEADwelling,
+    OCEAMeter,
+    is_temporary_api_error,
+)
 from .ocea.const import OCEA_TIME_ZONE
 from .ocea.models import (
     OCEAConsumptionDataItem,
@@ -30,6 +39,9 @@ from .ocea.models import (
     OCEAUnclassifiedConsumptionData,
     OCEAWaterConsumptionData,
 )
+
+if TYPE_CHECKING:
+    from .history import OCEAHistoryManager
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,21 +79,22 @@ class OCEAData:
 _LOGGER = logging.getLogger(__name__)
 
 
+def consumption_day(value: date | datetime) -> date:
+    """Return the OCEA calendar day for a date or timestamp."""
+    return value.astimezone(OCEA_TIME_ZONE).date() if isinstance(value, datetime) else value
+
+
 def daily_consumptions_from_series(
     response: OCEAConsumptionSeries,
 ) -> tuple[OCEADailyConsumption, ...] | None:
     """Convert complete typed readings to OCEA calendar days."""
-    if "consommations" not in response.raw:
+    if not response.complete or "consommations" not in response.raw:
         return None
     readings: list[OCEADailyConsumption] = []
     for item in response.items:
         if item.date is None or item.value is None:
             return None
-        day = (
-            item.date.astimezone(OCEA_TIME_ZONE).date()
-            if isinstance(item.date, datetime)
-            else item.date
-        )
+        day = consumption_day(item.date)
         readings.append(OCEADailyConsumption(day, item.value, item.consent))
     return tuple(readings)
 
@@ -101,16 +114,12 @@ def _build_meter_data(meter: OCEAMeter, response: OCEAConsumptionSeries) -> OCEA
     total = Decimal(0)
     valid_items: list[tuple[date, OCEAConsumptionDataItem]] = []
     dated_items: list[tuple[date, OCEAConsumptionDataItem]] = []
-    unknown_date = False
+    unknown_date = not response.complete
     for item in response.items:
         if item.date is None:
             unknown_date = True
             continue
-        day = (
-            item.date.astimezone(OCEA_TIME_ZONE).date()
-            if isinstance(item.date, datetime)
-            else item.date
-        )
+        day = consumption_day(item.date)
         dated_items.append((day, item))
         if item.value is None:
             continue
@@ -118,13 +127,13 @@ def _build_meter_data(meter: OCEAMeter, response: OCEAConsumptionSeries) -> OCEA
         valid_items.append((day, item))
     if len(valid_items) != len(response.items):
         _LOGGER.warning("Some meter readings were invalid; the consumption total may be incomplete")
-    if response.items and not valid_items:
+    if (response.items or not response.complete) and not valid_items:
         return OCEAMeterReading(meter=meter, value=None, latest_date=None, unit=response.unit)
 
     latest_date: date | datetime | None = None
     latest_item: OCEAConsumptionDataItem | None = None
     if unknown_date:
-        _LOGGER.warning("Some meter reading dates are invalid; latest metadata is unavailable")
+        _LOGGER.warning("Some meter readings or dates are invalid; latest metadata is unavailable")
     elif dated_items:
         latest_day = max(day for day, _ in dated_items)
         candidates = [item for day, item in dated_items if day == latest_day]
@@ -165,7 +174,13 @@ def _as_update_error(err: Exception) -> Exception:
     """Translate a client error into the matching coordinator exception."""
     if isinstance(err, OCEAAuthError):
         return ConfigEntryAuthFailed(f"Authentication failed: {err}")
+    if isinstance(err, OCEADataError):
+        return ConfigEntryError(f"Invalid OCEA dwelling data: {err}")
     if isinstance(err, OCEAApiError):
+        if err.status == 401:
+            return ConfigEntryAuthFailed("OCEA account authentication failed")
+        if not is_temporary_api_error(err):
+            return ConfigEntryError(f"OCEA dwelling request failed: HTTP {err.status}")
         return UpdateFailed(f"Error fetching data: {err}")
     if isinstance(err, (ClientError, TimeoutError)):
         return UpdateFailed("Error connecting to OCEA")
@@ -180,7 +195,7 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         hass: HomeAssistant,
         client: OCEAApiClient,
         config_entry: OCEAConfigEntry,
-        local_id: str,
+        dwelling: OCEADwelling,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -191,14 +206,21 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
             update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
         )
         self.client = client
-        self.local_id = local_id
+        self.dwelling = dwelling
         self._meters: dict[str, OCEAMeter] = {}
+        self._meters_discovered = False
         self._unavailable_meters: set[str] = set()
+
+    @property
+    def local_id(self) -> str:
+        """Return the dwelling's OCEA identifier."""
+        return self.dwelling.id
 
     async def _async_setup(self) -> None:
         """Discover supported dwelling meters once, before the first refresh."""
         try:
             self._meters = await self._discover_meters()
+            self._meters_discovered = True
         except Exception as err:
             raise _as_update_error(err) from err
 
@@ -206,6 +228,9 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         """Fetch data from the OCEA API."""
         _LOGGER.debug("OCEA coordinator: starting data fetch")
         try:
+            if not self._meters_discovered:
+                self._meters = await self._discover_meters()
+                self._meters_discovered = True
             raw_data = await self.client.get_consumptions(self.local_id)
             payload = _current_month_payload(dt_util.now())
             meters = await self._fetch_readings(payload)
@@ -225,17 +250,25 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         pds_data = [
             item
             for item in await self.client.get_pds(self.local_id)
-            if item.id and item.fluid is not None and item.fluid in PDS_FLUID_METADATA
+            if item.fluid is not None and item.fluid in PDS_FLUID_METADATA
         ]
-        payload: OCEADevicesRequest = {"pdsIds": [str(item.id) for item in pds_data]}
+        payload: OCEADevicesRequest = {"pdsIds": [item.id for item in pds_data]}
         appareils = await self.client.get_appareils(payload)
-        appareils_by_pds = {
-            str(item.pds_id): item for item in appareils if item.pds_id
-        }
-        return {
-            str(item.id): item.as_meter(appareils_by_pds.get(str(item.id)))
-            for item in pds_data
-        }
+        appareils_by_pds = {item.pds_id: item for item in appareils}
+        meters = {}
+        for item in pds_data:
+            try:
+                meter = item.as_meter(None)
+            except OCEADataError:
+                _LOGGER.warning("Ignoring an invalid OCEA measurement point")
+                continue
+            if device := appareils_by_pds.get(item.id):
+                try:
+                    meter = item.as_meter(device)
+                except OCEADataError:
+                    _LOGGER.warning("Ignoring invalid OCEA device metadata")
+            meters[item.id] = meter
+        return meters
 
     async def _fetch_readings(self, payload: OCEAConsumptionRequest) -> dict[str, OCEAMeterReading]:
         """Fetch current-month consumption for each meter."""
@@ -251,7 +284,11 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
                 readings[pds_id] = _build_meter_data(meter, response)
             except OCEAAuthError:
                 raise
-            except (OCEAApiError, ClientError, TimeoutError):
+            except OCEAApiError as err:
+                if err.status == 401:
+                    raise OCEAAuthError("OCEA account authentication failed") from err
+                continue
+            except (ClientError, TimeoutError):
                 continue
         unavailable = {
             pds_id for pds_id, reading in readings.items() if not reading.fetch_succeeded
@@ -281,4 +318,30 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         return totals
 
 
-OCEAConfigEntry = ConfigEntry[OCEADataUpdateCoordinator]
+@dataclass(slots=True)
+class OCEADwellingRuntime:
+    """Runtime resources owned by one dwelling subentry."""
+
+    subentry_id: str
+    dwelling: OCEADwelling
+    coordinator: OCEADataUpdateCoordinator
+    history: OCEAHistoryManager
+
+    @property
+    def local_id(self) -> str:
+        """Return the dwelling's OCEA identifier."""
+        return self.dwelling.id
+
+
+@dataclass(slots=True)
+class OCEAAccountRuntime:
+    """Shared account resources and independently managed dwellings."""
+
+    session: ClientSession
+    client: OCEAApiClient
+    dwellings: dict[str, OCEADwellingRuntime]
+    # Dwellings resolved from the API, keyed by local_id; runtimes are keyed by subentry_id.
+    known_dwellings: dict[str, OCEADwelling]
+
+
+OCEAConfigEntry = ConfigEntry[OCEAAccountRuntime]

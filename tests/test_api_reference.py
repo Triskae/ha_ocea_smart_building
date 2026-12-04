@@ -256,11 +256,11 @@ def test_partial_response_types_preserve_client_variants(reference):
     schemas = spec["components"]["schemas"]
     expected = {
         "Pds": {
-            "id": {"string", "integer", "null"},
+            "id": {"string"},
             "fce": {"number", "null"},
         },
         "Device": {
-            "pdsId": {"string", "integer", "null"},
+            "pdsId": {"string"},
             "datePose": {"string", "null"},
         },
         "ConsumptionItem": {
@@ -272,14 +272,95 @@ def test_partial_response_types_preserve_client_variants(reference):
     }
     for name, fields in expected.items():
         schema = schemas[name]
-        assert not schema.get("required")
+        assert set(schema.get("required", [])) == (
+            {"id"} if name == "Pds" else {"pdsId"} if name == "Device" else set()
+        )
         for field, types in fields.items():
-            assert set(schema["properties"][field]["type"]) == types
+            actual = schema["properties"][field]["type"]
+            assert ({actual} if isinstance(actual, str) else set(actual)) == types
     assert "format" not in schemas["ConsumptionItem"]["properties"]["date"]
     assert "type" not in schemas["ConsumptionItem"]["properties"]["isEstimated"]
     assert schemas["Resident"]["properties"]["consentement"]["$ref"].endswith("/Consent")
     assert schemas["Dwelling"]["properties"]["consentement"]["$ref"].endswith("/Consent")
     assert set(schemas["Consent"]["type"]) == {"object", "null"}
+
+
+def test_resource_identifier_formats(reference):
+    """UUID fields are distinguished from opaque PDS and internal HA IDs."""
+    _, _, spec = reference
+    schemas = spec["components"]["schemas"]
+    resident = schemas["Resident"]["properties"]["resident"]["properties"]
+    occupation = schemas["Resident"]["properties"]["occupations"]["items"]["properties"]
+    dwelling = schemas["Dwelling"]["properties"]["local"]["properties"]
+    pds = schemas["Pds"]["properties"]
+    device = schemas["Device"]["properties"]
+
+    assert "format" not in resident["id"]
+    assert "format" not in occupation["residentId"]
+    assert "format" not in occupation["logementId"]
+    assert "format" not in dwelling["id"]
+    assert "format" not in pds["code"]
+    assert "format" not in device["id"]
+    assert "format" not in pds["id"]
+    assert "format" not in device["pdsId"]
+    assert "format" not in spec["components"]["parameters"]["localId"]["schema"]
+    assert "format" not in spec["components"]["parameters"]["pdsId"]["schema"]
+
+
+def test_required_identity_and_address_contracts(reference):
+    _, _, spec = reference
+    schemas = spec["components"]["schemas"]
+    resident = schemas["Resident"]
+    dwelling = schemas["Dwelling"]
+    required_fields = [
+        (resident, "resident", "object"),
+        (resident["properties"]["resident"], "id", "string"),
+        (resident["properties"]["occupations"]["items"], "logementId", "string"),
+        (dwelling, "local", "object"),
+        (dwelling["properties"]["local"], "id", "string"),
+        (dwelling["properties"]["local"], "adresse", "object"),
+        (schemas["Pds"], "id", "string"),
+        (schemas["Device"], "pdsId", "string"),
+    ]
+    for parent, key, expected_type in required_fields:
+        assert key in parent["required"]
+        field = parent["properties"][key]
+        assert field["type"] == expected_type
+        assert "nullable" not in field
+        if expected_type == "string":
+            assert field["minLength"] == 1
+            assert field["pattern"] == r"\S"
+
+
+def test_presentation_fields_allow_null(reference):
+    _, _, spec = reference
+    dwelling = spec["components"]["schemas"]["Dwelling"]["properties"]["local"]["properties"]
+    fields = [dwelling[key] for key in ("batiment", "etage", "numeroPorte")]
+    fields.extend(dwelling["adresse"]["properties"].values())
+
+    assert all(field["type"] == ["string", "null"] for field in fields)
+
+
+@pytest.mark.parametrize(
+    ("schema_name", "valid", "invalid"),
+    [
+        ("Resident", {"resident": {"id": "resident-id"}},
+         [{"resident": {}}, {"resident": {"id": None}},
+          {"resident": {"id": "resident-id"}, "occupations": [{}]}]),
+        ("Dwelling", {"local": {"id": "dwelling-id", "adresse": {}}},
+         [{"local": {"adresse": {}}}, {"local": {"id": "dwelling-id"}},
+          {"local": {"id": "dwelling-id", "adresse": None}}]),
+        ("Pds", {"id": "ID-796"}, [{}, {"id": None}, {"id": "  "}, {"id": 123}]),
+        ("Device", {"pdsId": "ID-796"},
+         [{}, {"pdsId": None}, {"pdsId": ""}, {"pdsId": 123}]),
+    ],
+)
+def test_schemas_reject_incomplete_business_identity(reference, schema_name, valid, invalid):
+    Draft202012Validator = pytest.importorskip("jsonschema").Draft202012Validator
+    schema = reference[2]["components"]["schemas"][schema_name]
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid(valid)
+    assert all(not validator.is_valid(value) for value in invalid)
 
 
 def test_observed_nested_resident_and_dwelling_shapes(reference):
@@ -296,9 +377,81 @@ def test_observed_nested_resident_and_dwelling_shapes(reference):
         "notifMail"
     ]["type"]) == {"boolean", "null"}
     address = schemas["Dwelling"]["properties"]["local"]["properties"]["adresse"]
-    assert set(address["properties"]["codePostal"]["type"]) == {"string", "integer", "null"}
+    for key in ("numeroRue", "complement", "codePostal", "ville", "pays"):
+        assert address["properties"][key]["type"] == ["string", "null"]
     assert not address.get("required")
+    local = schemas["Dwelling"]["properties"]["local"]
+    for key in ("batiment", "etage", "numeroPorte"):
+        assert local["properties"][key]["type"] == ["string", "null"]
+        assert key not in local["required"]
     assert "format" not in consent["properties"]["lastUpdateConsentement"]
+
+
+@pytest.mark.parametrize("key", ["batiment", "etage", "numeroPorte"])
+def test_dwelling_location_schema_accepts_strings_and_null(reference, key):
+    Draft202012Validator = pytest.importorskip("jsonschema").Draft202012Validator
+    validator = Draft202012Validator(reference[2]["components"]["schemas"]["Dwelling"])
+    local = {"id": "dwelling-id", "adresse": {}}
+    for value in ("A1", "", None):
+        assert validator.is_valid({"local": {**local, key: value}})
+    for value in (1, True, [], {}):
+        assert not validator.is_valid({"local": {**local, key: value}})
+
+
+@pytest.mark.parametrize(
+    ("group", "key"),
+    [
+        *[("location", key) for key in ("batiment", "etage", "numeroPorte")],
+        *[("address", key) for key in ("numeroRue", "complement", "codePostal", "ville", "pays")],
+        ("pds", "id"),
+        ("device", "pdsId"),
+    ],
+)
+@pytest.mark.parametrize("value", ["REDACTED", "", "  ", None, 7, True, [], {}])
+def test_observed_field_schema_and_parser_behavior(reference, group, key, value):
+    from custom_components.ocea_smart_building.ocea import (
+        OCEAApiError,
+        OCEADwellingDetails,
+        OCEAMeter,
+        OCEAPds,
+    )
+
+    validator = pytest.importorskip("jsonschema").Draft202012Validator
+    schemas = reference[2]["components"]["schemas"]
+    local = schemas["Dwelling"]["properties"]["local"]["properties"]
+    fields = {
+        "location": local,
+        "address": local["adresse"]["properties"],
+        "pds": schemas["Pds"]["properties"],
+        "device": schemas["Device"]["properties"],
+    }
+    valid_schema = validator(fields[group][key]).is_valid(value)
+    try:
+        if group == "location":
+            OCEADwellingDetails.from_api({"local": {"id": "local", "adresse": {}, key: value}})
+        elif group == "address":
+            OCEADwellingDetails.from_api({
+                "local": {"id": "local", "adresse": {key: value}}
+            })
+        elif group == "pds":
+            OCEAPds.from_api({"id": "PDS_LIST_REDACTED", key: value})
+        else:
+            pds_id = (
+                value if key == "pdsId" and isinstance(value, str) and value.strip()
+                else "PDS_DEVICE_REDACTED"
+            )
+            OCEAMeter.from_api(
+                {"id": pds_id},
+                {"pdsId": "PDS_DEVICE_REDACTED", key: value},
+            )
+    except OCEAApiError:
+        valid_python = False
+    else:
+        valid_python = True
+    if group in ("location", "address") and value is not None and not isinstance(value, str):
+        assert valid_python and not valid_schema
+    else:
+        assert valid_python == valid_schema
 
 
 def test_missing_or_unclassified_coverage_is_rejected(reference):

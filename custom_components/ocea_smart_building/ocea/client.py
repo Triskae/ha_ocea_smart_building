@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
@@ -15,8 +16,8 @@ from urllib.parse import quote
 from aiohttp import ClientSession, ClientTimeout
 
 from .auth import OCEAAuthentication
-from .const import API_BASE, B2C_REDIRECT_URI
-from .exceptions import OCEAApiError, OCEAAuthError
+from .const import API_BASE, B2C_REDIRECT_URI, MAX_CONCURRENT_API_REQUESTS
+from .exceptions import OCEAApiError, OCEAAuthError, OCEADataError
 from .models import (
     OCEAConsumptionRequest,
     OCEAConsumptionSeries,
@@ -69,6 +70,7 @@ class OCEAApiClient:
         self._session = session
         self._auth = OCEAAuthentication(session, email, password, user_agent)
         self._diagnostic_key = secrets.token_bytes(16)
+        self._request_semaphore = asyncio.Semaphore(MAX_CONCURRENT_API_REQUESTS)
 
     async def _api_request(
         self,
@@ -94,7 +96,7 @@ class OCEAApiClient:
             }
             if method == "POST":
                 headers["Content-Type"] = "application/json"
-            async with self._session.request(
+            async with self._request_semaphore, self._session.request(
                 method,
                 f"{API_BASE}{path}",
                 headers=headers,
@@ -133,10 +135,9 @@ class OCEAApiClient:
             "GET", f"/api/v1/local/{quote(local_id, safe='')}/dashboard/consos",
             diagnostic="dashboard",
         )
-        return [
-            OCEADashboardData.from_api(_validated_response(item, is_dashboard_consumption))
-            for item in _list_response(result)
-        ]
+        return _validated_items(
+            result, is_dashboard_consumption, OCEADashboardData.from_api, "dashboard reading"
+        )
 
     async def check_dwelling_access(self, local_id: str) -> None:
         """Check that the account can access consumption data for a dwelling."""
@@ -151,7 +152,10 @@ class OCEAApiClient:
         """Get and validate the details of an accessible dwelling."""
         path_id = quote(local_id, safe="")
         result = await self._api_request("GET", f"/api/v1/local/{path_id}", diagnostic="dwelling")
-        return OCEADwellingDetails.from_api(_object_response(result))
+        details = OCEADwellingDetails.from_api(_object_response(result))
+        if details.id != local_id:
+            raise OCEADataError("Dwelling identifier does not match request")
+        return details
 
     async def get_dwelling_fluids(self, local_id: str) -> list[str]:
         """Get the fluids advertised for a dwelling."""
@@ -160,6 +164,9 @@ class OCEAApiClient:
                 "GET", f"/api/v1/local/{quote(local_id, safe='')}", diagnostic="dwelling"
             )
         )
+        details = OCEADwellingDetails.from_api(result)
+        if details.id != local_id:
+            raise OCEADataError("Dwelling identifier does not match request")
         return list(OCEADwellingFluids.from_api(result).fluids)
 
     async def get_pds(self, local_id: str) -> list[OCEAPdsData]:
@@ -167,20 +174,14 @@ class OCEAApiClient:
         result = await self._api_request(
             "GET", f"/api/v1/local/{quote(local_id, safe='')}/pds", diagnostic="pds"
         )
-        return [
-            OCEAPdsData.from_api(_validated_response(item, is_pds_response))
-            for item in _list_response(result)
-        ]
+        return _validated_items(result, is_pds_response, OCEAPdsData.from_api, "PDS")
 
     async def get_appareils(self, payload: OCEADevicesRequest) -> list[OCEADeviceData]:
         """Get the devices associated with the given points of measurement."""
         result = await self._api_request(
             "POST", "/api/v1/local/appareils", payload, diagnostic="devices"
         )
-        return [
-            OCEADeviceData.from_api(_validated_response(item, is_device_response))
-            for item in _list_response(result)
-        ]
+        return _validated_items(result, is_device_response, OCEADeviceData.from_api, "device")
 
     async def get_pds_consumption(
         self, local_id: str, pds_id: str, payload: OCEAConsumptionRequest
@@ -267,14 +268,14 @@ def _format_category(field: str, value: object) -> str:
 def _object_response(response: object) -> dict[str, object]:
     """Validate the outer shape of an API object response."""
     if not isinstance(response, dict) or not all(isinstance(key, str) for key in response):
-        raise OCEAApiError("Invalid API object response")
+        raise OCEADataError("Invalid API object response")
     return cast(dict[str, object], response)
 
 
 def _list_response(response: object) -> list[dict[str, object]]:
     """Validate the outer shape of a list of API objects."""
     if not isinstance(response, list):
-        raise OCEAApiError("Invalid API list response")
+        raise OCEADataError("Invalid API list response")
     return [_object_response(item) for item in response]
 
 
@@ -284,5 +285,26 @@ def _validated_response(
 ) -> _ResponseT:
     """Return only responses whose known fields have been validated."""
     if not validate(response):
-        raise OCEAApiError("Invalid API response")
+        raise OCEADataError("Invalid API response")
     return response
+
+
+_ModelT = TypeVar("_ModelT")
+
+
+def _validated_items(
+    response: object,
+    validate: Callable[[dict[str, object]], TypeGuard[_ResponseT]],
+    convert: Callable[[_ResponseT], _ModelT],
+    kind: str,
+) -> list[_ModelT]:
+    """Validate a response list without discarding independent invalid items."""
+    if not isinstance(response, list):
+        raise OCEADataError("Invalid API list response")
+    items: list[_ModelT] = []
+    for raw in response:
+        try:
+            items.append(convert(_validated_response(_object_response(raw), validate)))
+        except OCEADataError:
+            _LOGGER.warning("Ignoring an invalid OCEA %s", kind)
+    return items

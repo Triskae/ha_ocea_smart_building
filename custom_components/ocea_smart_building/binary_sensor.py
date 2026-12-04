@@ -6,10 +6,10 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import CONF_LOCAL_ID, PDS_FLUID_METADATA
+from .const import PDS_FLUID_METADATA
 from .coordinator import OCEAConfigEntry, OCEADataUpdateCoordinator
 from .entity import OCEAMeterEntity, meter_device_info, meter_entity_unique_id
 from .ocea import OCEAMeter
@@ -22,16 +22,48 @@ async def async_setup_entry(
     config_entry: OCEAConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up leak binary sensors for discovered water meters."""
-    coordinator = config_entry.runtime_data
-    local_id = config_entry.data[CONF_LOCAL_ID]
-    readings = coordinator.data.meters.values() if coordinator.data else ()
+    """Set up leak binary sensors for all configured dwellings."""
+    for dwelling in config_entry.runtime_data.dwellings.values():
+        coordinator = dwelling.coordinator
+        readings = coordinator.data.meters.values() if coordinator.data else ()
+        entities = [
+            OCEALeakBinarySensor(coordinator, dwelling.local_id, reading.meter)
+            for reading in readings
+            if PDS_FLUID_METADATA[reading.meter.pds.fluid].supports_water_leak_sensors
+        ]
+        async_add_entities(entities, config_subentry_id=dwelling.subentry_id)
+        existing_keys = {entity._meter.identifier for entity in entities}
 
-    async_add_entities(
-        OCEALeakBinarySensor(coordinator, local_id, reading.meter)
-        for reading in readings
-        if PDS_FLUID_METADATA[reading.meter.pds.fluid].supports_water_leak_sensors
-    )
+        def _add_leak_listener(
+            dwelling_coordinator: OCEADataUpdateCoordinator,
+            local_id: str,
+            subentry_id: str,
+            keys: set[str],
+        ):
+            @callback
+            def _async_add_new_entities() -> None:
+                if dwelling_coordinator.data is None:
+                    return
+                new_entities = []
+                for reading in dwelling_coordinator.data.meters.values():
+                    meter = reading.meter
+                    if (
+                        meter.identifier in keys
+                        or not PDS_FLUID_METADATA[meter.pds.fluid].supports_water_leak_sensors
+                    ):
+                        continue
+                    keys.add(meter.identifier)
+                    new_entities.append(OCEALeakBinarySensor(dwelling_coordinator, local_id, meter))
+                if new_entities:
+                    async_add_entities(new_entities, config_subentry_id=subentry_id)
+
+            return _async_add_new_entities
+
+        config_entry.async_on_unload(
+            coordinator.async_add_listener(
+                _add_leak_listener(coordinator, dwelling.local_id, dwelling.subentry_id, existing_keys)
+            )
+        )
 
 
 class OCEALeakBinarySensor(OCEAMeterEntity, BinarySensorEntity):

@@ -18,6 +18,7 @@ from custom_components.ocea_smart_building.coordinator import (
     OCEAMeterReading,
 )
 from custom_components.ocea_smart_building.ocea import OCEAMeter
+from tests.dwelling_helpers import dwelling_model
 
 
 def _sensor(
@@ -27,7 +28,7 @@ def _sensor(
     """Create a leak sensor with one meter reading."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
     entry.add_to_hass(hass)
-    coordinator = OCEADataUpdateCoordinator(hass, Mock(), entry, local_id="local-123")
+    coordinator = OCEADataUpdateCoordinator(hass, Mock(), entry, dwelling_model("local-123"))
     meter = OCEAMeter.from_api(
         {"id": "pds-cold-1", "fluide": "EauFroide"},
         {"pdsId": "pds-cold-1", "numeroSerie": "SERIAL-1"},
