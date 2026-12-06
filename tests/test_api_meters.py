@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import patch
 
 import aiohttp
@@ -11,7 +13,12 @@ import pytest
 from aiohttp import web
 
 from custom_components.ocea_smart_building.const import UA
-from custom_components.ocea_smart_building.ocea import OCEAApiClient, OCEAApiError
+from custom_components.ocea_smart_building.ocea import (
+    OCEAApiClient,
+    OCEAApiError,
+    OCEADataError,
+    is_temporary_api_error,
+)
 from custom_components.ocea_smart_building.ocea.models import (
     OCEAGenericConsumptionData,
     OCEARfcConsumptionData,
@@ -20,6 +27,7 @@ from custom_components.ocea_smart_building.ocea.models import (
 )
 
 pytestmark = pytest.mark.usefixtures("local_http_only")
+FIXTURES = Path(__file__).parents[1] / "docs" / "api" / "fixtures"
 
 
 @pytest.mark.parametrize(
@@ -252,6 +260,27 @@ async def test_invalid_json_does_not_expose_response_body(aiohttp_server, monkey
         with pytest.raises(OCEAApiError, match="Invalid API JSON response") as error:
             await client._api_request("GET", "/test")
     assert "private resident data" not in str(error.value)
+    assert error.value.status is None
+    assert not isinstance(error.value, OCEADataError)
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (OCEAApiError("unavailable"), True),
+        (OCEAApiError("timeout", status=408), True),
+        (OCEAApiError("rate limited", status=429), True),
+        (OCEAApiError("server error", status=503), True),
+        (OCEAApiError("unauthorized", status=401), False),
+        (OCEAApiError("bad request", status=400), False),
+        (OCEADataError("invalid response"), False),
+    ],
+)
+def test_temporary_api_error_classification(
+    error: OCEAApiError, expected: bool
+) -> None:
+    """Retry communication failures but not invalid data or client errors."""
+    assert is_temporary_api_error(error) is expected
 
 
 async def test_one_client_targets_explicit_encoded_identifiers(aiohttp_server, monkeypatch):
@@ -291,13 +320,20 @@ async def test_one_client_targets_explicit_encoded_identifiers(aiohttp_server, m
         ("dashboard", [{"fluide": False}]),
         ("dashboard", [{"fluide": [], "valeur": 1}]),
         ("pds", [{"id": True}]),
+        ("pds", [{}]),
+        ("pds", [{"id": None}]),
+        ("pds", [{"id": ""}]),
+        ("pds", [{"id": "  "}]),
+        ("pds", [{"id": 123}]),
         ("pds", [{"fluide": False}]),
         ("devices", [{"pdsId": []}]),
         ("devices", [{"pdsId": True}]),
+        ("devices", [{}]),
+        ("devices", [{"pdsId": None}]),
+        ("devices", [{"pdsId": ""}]),
+        ("devices", [{"pdsId": 123}]),
         ("consumption", {"unite": []}),
         ("consumption", {"consommations": {}}),
-        ("consumption", {"consommations": [None]}),
-        ("consumption", {"consommations": [{"consentement": "yes"}]}),
     ],
 )
 async def test_invalid_known_fields_are_rejected(aiohttp_server, monkeypatch, method, response):
@@ -315,14 +351,14 @@ async def test_invalid_known_fields_are_rejected(aiohttp_server, monkeypatch, me
     async with aiohttp.ClientSession() as session:
         client = OCEAApiClient("synthetic", "placeholder", user_agent=UA, session=session)
         client._auth._access_token = "placeholder"
-        with pytest.raises(OCEAApiError):
-            if method == "dashboard":
-                await client.get_consumptions("local")
-            elif method == "pds":
-                await client.get_pds("local")
-            elif method == "devices":
-                await client.get_appareils({"pdsIds": []})
-            else:
+        if method == "dashboard":
+            assert await client.get_consumptions("local") == []
+        elif method == "pds":
+            assert await client.get_pds("local") == []
+        elif method == "devices":
+            assert await client.get_appareils({"pdsIds": []}) == []
+        else:
+            with pytest.raises(OCEAApiError):
                 await client.get_pds_consumption(
                     "local", "pds", {"debut": "start", "fin": "end", "granularity": "Day"}
                 )
@@ -334,7 +370,7 @@ async def test_debug_shape_never_logs_unknown_keys_or_values(
     """Even nested unknown keys and known sensitive fields never expose account data."""
     async def handler(request):
         return web.json_response({
-            "resident": {"prenom": "secret-name", "secret-key": "secret-value"},
+            "resident": {"id": "resident-id", "prenom": "secret-name", "secret-key": "secret-value"},
             "occupations": [
                 {"logementId": "secret-local", "secret-nested": {"token": "secret-token"}}
             ],
@@ -435,7 +471,7 @@ async def test_debug_reports_safe_formats_without_logging_values(caplog):
     ("method", "response"),
     [
         ("dashboard", [{"fluide": "EauFroide", "valeur": "2,5", "extra": "private"}]),
-        ("pds", [{"id": None, "fluide": None, "fce": "unused"}]),
+        ("pds", [{"id": "pds-1", "fluide": None, "fce": "unused"}]),
         ("devices", [{"pdsId": "pds-1", "numeroSerie": {"unused": "value"}}]),
         ("consumption", {"unite": None, "consommations": [{"extra": "private"}]}),
     ],
@@ -565,7 +601,7 @@ async def test_invalid_reading_fields_do_not_discard_the_series(aiohttp_server, 
 
 
 @pytest.mark.parametrize("kind", ["ConsommationEauResponse", "FutureResponse", None])
-async def test_invalid_leak_estimate_is_rejected_for_all_types(
+async def test_invalid_leak_estimate_is_isolated_for_all_types(
     aiohttp_server, monkeypatch, kind
 ):
     """Unclassified items get the same leak-field validation as water items."""
@@ -582,7 +618,72 @@ async def test_invalid_leak_estimate_is_rejected_for_all_types(
     async with aiohttp.ClientSession() as session:
         client = OCEAApiClient("synthetic", "placeholder", user_agent=UA, session=session)
         client._auth._access_token = "placeholder"
-        with pytest.raises(OCEAApiError, match="Invalid API field: fuiteEstimee"):
-            await client.get_pds_consumption(
-                "local", "pds", {"debut": "start", "fin": "end", "granularity": "Day"}
-            )
+        result = await client.get_pds_consumption(
+            "local", "pds", {"debut": "start", "fin": "end", "granularity": "Day"}
+        )
+    assert not result.complete
+    assert result.items == ()
+
+
+@pytest.mark.parametrize(
+    ("method", "fixture", "invalid"),
+    [
+        ("pds", "pds/list-response.json", {"id": None}),
+        ("appareils", "devices/pds-lookup-response.json", {"id": None, "pdsId": None}),
+        ("appareils", "devices/pds-lookup-response.json", {"pdsId": 123}),
+    ],
+)
+async def test_invalid_list_item_does_not_hide_observed_item(
+    aiohttp_server, monkeypatch, caplog, method, fixture, invalid
+):
+    observed = json.loads((FIXTURES / fixture).read_text())
+    if method == "appareils":
+        observed.append({"id": None, "pdsId": "pds"})
+
+    async def handler(request):
+        return web.json_response([invalid, None, *observed])
+
+    app = web.Application()
+    app.router.add_route("*", "/api/{path:.*}", handler)
+    server = await aiohttp_server(app)
+    monkeypatch.setattr(
+        "custom_components.ocea_smart_building.ocea.client.API_BASE",
+        str(server.make_url("/")).rstrip("/"),
+    )
+    async with aiohttp.ClientSession() as session:
+        client = OCEAApiClient("synthetic", "placeholder", user_agent=UA, session=session)
+        client._auth._access_token = "placeholder"
+        result = (
+            await client.get_pds("local")
+            if method == "pds"
+            else await client.get_appareils({"pdsIds": []})
+        )
+    assert [item.raw for item in result] == observed
+    assert "Ignoring an invalid OCEA" in caplog.text
+
+
+async def test_invalid_reading_is_isolated_and_marks_series_incomplete(
+    aiohttp_server, monkeypatch
+):
+    observed = json.loads((FIXTURES / "consumption/pds-day-response.json").read_text())
+    observed["consommations"].append({"consentement": "invalid"})
+
+    async def handler(request):
+        return web.json_response(observed)
+
+    app = web.Application()
+    app.router.add_post("/api/{path:.*}", handler)
+    server = await aiohttp_server(app)
+    monkeypatch.setattr(
+        "custom_components.ocea_smart_building.ocea.client.API_BASE",
+        str(server.make_url("/")).rstrip("/"),
+    )
+    async with aiohttp.ClientSession() as session:
+        client = OCEAApiClient("synthetic", "placeholder", user_agent=UA, session=session)
+        client._auth._access_token = "placeholder"
+        series = await client.get_pds_consumption(
+            "local", "pds", {"debut": "start", "fin": "end", "granularity": "Day"}
+        )
+    assert not series.complete
+    assert len(series.items) == 1
+    assert series.items[0].raw == observed["consommations"][0]

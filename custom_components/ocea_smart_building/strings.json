@@ -47,16 +47,54 @@
     },
     "error": {
       "invalid_auth": "Identifiants invalides",
+      "invalid_resident_id": "La réponse OCEA ne contient pas d'identifiant résident valide.",
       "cannot_connect": "Impossible de se connecter au serveur OCEA",
       "no_occupation": "Aucun logement trouvé pour ce compte",
       "no_dwelling_access": "Le logement recherché est introuvable ou inaccessible avec ce compte.",
+      "account_mismatch": "Le compte OCEA ne correspond pas au résident configuré.",
       "unknown": "Erreur inattendue"
     },
     "abort": {
+      "account_already_configured": "Ce compte OCEA est déjà configuré",
+      "legacy_entry": "Supprimez l'ancienne configuration OCEA incompatible, puis ajoutez à nouveau le compte.",
+      "migration_pending": "Terminez l'authentification de l'ancienne configuration OCEA avant d'ajouter un compte.",
       "already_configured": "Ce logement est déjà configuré",
-      "unique_id_mismatch": "Le logement ne correspond pas à celui déjà configuré.",
       "reconfigure_successful": "La reconfiguration a réussi",
       "reauth_successful": "La ré-authentification a réussi"
+    }
+  },
+  "issues": {
+    "legacy_entry": {
+      "title": "Ancienne configuration OCEA incompatible",
+      "description": "Cette configuration ne peut pas être utilisée avec le nouveau modèle multi-logements. Effectuez une sauvegarde Home Assistant, puis supprimez l'ancienne intégration OCEA dans Paramètres > Appareils et services et ajoutez de nouveau votre compte. Les personnalisations et références aux anciennes entités peuvent devoir être recréées."
+    }
+  },
+  "config_subentries": {
+    "dwelling": {
+      "abort": {
+        "already_configured": "Ce logement est déjà configuré",
+        "invalid_auth": "Identifiants invalides",
+        "invalid_resident_id": "La réponse OCEA ne contient pas d'identifiant résident valide.",
+        "account_mismatch": "Le compte OCEA ne correspond pas au résident configuré.",
+        "legacy_entry": "Supprimez l'ancienne configuration OCEA incompatible, puis ajoutez à nouveau le compte.",
+        "cannot_connect": "Impossible de se connecter au serveur OCEA",
+        "no_occupation": "Aucun logement trouvé pour ce compte",
+        "no_dwelling_access": "Aucun logement accessible supplémentaire n'a été trouvé",
+        "unknown": "Erreur inattendue"
+      },
+      "entry_type": "Logement",
+      "initiate_flow": {
+        "user": "Ajouter un logement"
+      },
+      "step": {
+        "user": {
+          "title": "Ajouter un logement",
+          "description": "Choisissez un logement accessible avec le compte OCEA déjà configuré.",
+          "data": {
+            "local_id": "Logement"
+          }
+        }
+      }
     }
   },
   "selector": {
@@ -102,7 +140,10 @@
       "last_update_success": "Dernière mise à jour réussie",
       "meter_count": "Nombre de compteurs d’eau",
       "meter_readings_available": "Lectures de compteurs disponibles",
-      "meter_readings_unavailable": "Lectures de compteurs indisponibles"
+      "meter_readings_unavailable": "Lectures de compteurs indisponibles",
+      "dwelling_count": "Nombre de logements",
+      "dwellings_available": "Logements disponibles",
+      "dwellings_unavailable": "Logements indisponibles"
     }
   }
 }

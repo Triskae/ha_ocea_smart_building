@@ -23,7 +23,7 @@ from .const import (
     B2C_TENANT,
     B2C_TOKEN,
 )
-from .exceptions import OCEAAuthError
+from .exceptions import OCEAApiError, OCEAAuthError
 
 _LOGGER = logging.getLogger(__name__)
 _TIMEOUT = ClientTimeout(total=30)
@@ -141,6 +141,8 @@ class OCEAAuthentication:
             allow_redirects=False,
             timeout=_TIMEOUT,
         ) as response:
+            if response.status >= 500 or response.status == 429:
+                raise OCEAApiError("OCEA authentication service unavailable", status=response.status)
             if response.status != 200:
                 raise OCEAAuthError(f"Login failed: HTTP {response.status}")
             text = await response.text()
@@ -165,6 +167,8 @@ class OCEAAuthentication:
             allow_redirects=False,
             timeout=_TIMEOUT,
         ) as response:
+            if response.status >= 500 or response.status == 429:
+                raise OCEAApiError("OCEA authentication service unavailable", status=response.status)
             location = response.headers.get("Location", "")
         if not location:
             raise OCEAAuthError("No redirect after login confirmation")
@@ -194,6 +198,8 @@ class OCEAAuthentication:
             headers=self._token_headers(),
             timeout=_TIMEOUT,
         ) as response:
+            if response.status >= 500 or response.status == 429:
+                raise OCEAApiError("OCEA authentication service unavailable", status=response.status)
             if response.status != 200:
                 raise OCEAAuthError(f"Token exchange failed: HTTP {response.status}")
             tokens: object = await response.json(content_type=None)
@@ -221,6 +227,10 @@ class OCEAAuthentication:
                 headers=self._token_headers(),
                 timeout=_TIMEOUT,
             ) as response:
+                if response.status >= 500 or response.status == 429:
+                    raise OCEAApiError(
+                        "OCEA authentication service unavailable", status=response.status
+                    )
                 if response.status != 200:
                     _LOGGER.warning("Refresh failed (HTTP %s), doing full auth", response.status)
                     self._refresh_token = None

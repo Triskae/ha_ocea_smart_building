@@ -17,7 +17,11 @@ UA = (
 
 # Config keys
 CONF_LOCAL_ID = "local_id"
+CONF_KNOWN_LOCAL_IDS = "known_local_ids"
+LEGACY_TRANSITION_KEY = "identity_migration"
+SUBENTRY_TYPE_DWELLING = "dwelling"
 CETC_FLUID = "Cetc"
+
 
 # Sentinel used to avoid exposing the stored password in config flow forms
 PASSWORD_NOT_CHANGED = "__**password_not_changed**__"

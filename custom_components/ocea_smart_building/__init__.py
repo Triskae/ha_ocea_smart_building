@@ -2,45 +2,222 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from datetime import datetime, timedelta
+from types import MappingProxyType
 
-from aiohttp import CookieJar
-from homeassistant.config_entries import ConfigEntry
+from aiohttp import ClientError, CookieJar
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.event import async_call_later
 
-from .const import CONF_LOCAL_ID, DOMAIN, UA
-from .coordinator import OCEAConfigEntry, OCEADataUpdateCoordinator
-from .history import OCEAHistoryManager, history_store
-from .ocea import OCEAApiClient
+from .const import (
+    CONF_KNOWN_LOCAL_IDS,
+    CONF_LOCAL_ID,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    LEGACY_TRANSITION_KEY,
+    SUBENTRY_TYPE_DWELLING,
+    UA,
+)
+from .coordinator import (
+    OCEAAccountRuntime,
+    OCEAConfigEntry,
+    OCEADataUpdateCoordinator,
+    OCEADwellingRuntime,
+)
+from .history import OCEAHistoryManager, history_storage_key, history_store
+from .ocea import (
+    OCEAApiClient,
+    OCEAApiError,
+    OCEAAuthError,
+    OCEADataError,
+    OCEADwelling,
+    OCEAResidentIdentityError,
+    is_temporary_api_error,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+_MIGRATED_LOCAL_ID = "migrated_local_id"
+
+
+def _report_incompatible_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Tell the user to replace an unsupported historical configuration."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"legacy_entry_{entry.entry_id}",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="legacy_entry",
+    )
+
+
+def _dwelling_used_by_other_entry(
+    hass: HomeAssistant, entry: ConfigEntry, local_id: str
+) -> bool:
+    """Avoid deleting a shared dwelling cache when another entry still uses it."""
+    return any(
+        other.entry_id != entry.entry_id
+        and (
+            other.data.get(CONF_LOCAL_ID) == local_id
+            or (
+                isinstance(other.data.get(CONF_KNOWN_LOCAL_IDS), list)
+                and local_id in other.data[CONF_KNOWN_LOCAL_IDS]
+            )
+            or any(
+                subentry.data.get(CONF_LOCAL_ID) == local_id
+                for subentry in other.subentries.values()
+            )
+        )
+        for other in hass.config_entries.async_entries(DOMAIN)
+    )
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Use the dwelling rather than the account as the entry's identity."""
-    if entry.version != 1:
+    """Convert a single-dwelling entry without requiring network access."""
+    if entry.version == 3:
+        return True
+    if entry.version not in (1, 2):
         return False
     local_id = entry.data.get(CONF_LOCAL_ID)
     if not isinstance(local_id, str) or not local_id.strip():
         _LOGGER.error("Cannot migrate OCEA entry: dwelling identifier is missing")
         return False
-    existing = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, local_id)
-    if existing is not None and existing.entry_id != entry.entry_id:
-        _LOGGER.error(
-            "Cannot migrate OCEA entry: another entry already uses this dwelling; "
-            "remove the duplicate entry after reviewing its configuration"
-        )
+    if _dwelling_used_by_other_entry(hass, entry, local_id):
+        _LOGGER.error("Cannot migrate OCEA entry: dwelling is already configured")
         return False
-    hass.config_entries.async_update_entry(entry, unique_id=local_id, version=2)
+
+    subentry = next(
+        (subentry for subentry in entry.subentries.values()
+         if subentry.subentry_type == SUBENTRY_TYPE_DWELLING
+         and subentry.data.get(CONF_LOCAL_ID) == local_id),
+        None,
+    )
+    if subentry is None:
+        subentry = ConfigSubentry(
+            data=MappingProxyType({CONF_LOCAL_ID: local_id}),
+            subentry_type=SUBENTRY_TYPE_DWELLING,
+            title=entry.title,
+            unique_id=local_id,
+        )
+        hass.config_entries.async_add_subentry(entry, subentry)
+
+    _attach_legacy_registry(hass, entry, subentry)
+
+    legacy_store = history_store(hass, entry.entry_id)
+    legacy_data = await legacy_store.async_load()
+    if legacy_data is not None:
+        dwelling_store = history_store(hass, history_storage_key(local_id))
+        existing_data = await dwelling_store.async_load()
+        if existing_data is None:
+            await dwelling_store.async_save(legacy_data)
+        if existing_data is None or existing_data == legacy_data:
+            await legacy_store.async_remove()
+        else:
+            _LOGGER.warning("Retaining an older OCEA history cache that differs from the dwelling cache")
+
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            **{key: value for key, value in entry.data.items() if key != CONF_LOCAL_ID},
+            _MIGRATED_LOCAL_ID: local_id,
+        },
+        unique_id=None,
+        version=3,
+    )
     return True
 
 
+def _attach_legacy_registry(
+    hass: HomeAssistant, entry: ConfigEntry, subentry: ConfigSubentry
+) -> None:
+    """Reconcile registry saves that may have been interrupted independently."""
+    entity_registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.config_subentry_id is None:
+            entity_registry.async_update_entity(
+                entity.entity_id, config_subentry_id=subentry.subentry_id
+            )
+    device_registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        if None not in device.config_entries_subentries[entry.entry_id]:
+            continue
+        device_registry.async_update_device(
+            device.id, add_config_entry_id=entry.entry_id,
+            add_config_subentry_id=subentry.subentry_id,
+        )
+        device_registry.async_update_device(
+            device.id, remove_config_entry_id=entry.entry_id,
+            remove_config_subentry_id=None,
+        )
+
+async def _async_reconcile_history_caches(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Reconcile the persisted dwelling inventory after subentry removal."""
+    known_ids = {
+        str(local_id)
+        for local_id in entry.data.get(CONF_KNOWN_LOCAL_IDS, [])
+        if isinstance(local_id, str)
+    } if isinstance(entry.data.get(CONF_KNOWN_LOCAL_IDS), list) else set()
+    current_ids = {
+        str(subentry.data[CONF_LOCAL_ID])
+        for subentry in entry.subentries.values()
+        if CONF_LOCAL_ID in subentry.data
+        and isinstance(subentry.data[CONF_LOCAL_ID], str)
+    }
+    removed_ids = known_ids - current_ids
+    if removed_ids:
+        for local_id in removed_ids:
+            if _dwelling_used_by_other_entry(hass, entry, local_id):
+                continue
+            await history_store(
+                hass, history_storage_key(local_id)
+            ).async_remove()
+    if CONF_KNOWN_LOCAL_IDS not in entry.data or known_ids != current_ids:
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_KNOWN_LOCAL_IDS: sorted(current_ids)},
+        )
+        return True
+    return False
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: OCEAConfigEntry) -> None:
+    """Clean removed dwelling caches and reload after entry changes."""
+    if await _async_reconcile_history_caches(hass, entry):
+        return
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool:
-    """Set up OCEA Smart Building from a config entry."""
+    """Set up the account and all configured dwelling subentries."""
+    if LEGACY_TRANSITION_KEY in entry.data:
+        _report_incompatible_entry(hass, entry)
+        raise ConfigEntryError(
+            "Legacy OCEA configuration must be removed and configured again"
+        )
+    migrated_local_id = entry.data.get(_MIGRATED_LOCAL_ID)
+    if isinstance(migrated_local_id, str):
+        for subentry in entry.subentries.values():
+            if (
+                subentry.subentry_type == SUBENTRY_TYPE_DWELLING
+                and subentry.data.get(CONF_LOCAL_ID) == migrated_local_id
+            ):
+                _attach_legacy_registry(hass, entry, subentry)
+                break
     session = async_create_clientsession(
         hass,
         auto_cleanup=False,
@@ -53,34 +230,203 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         user_agent=UA,
         session=session,
     )
-
-    coordinator = OCEADataUpdateCoordinator(
-        hass,
-        client,
-        entry,
-        local_id=entry.data[CONF_LOCAL_ID],
-    )
     try:
-        await coordinator.async_config_entry_first_refresh()
-        entry.runtime_data = coordinator
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        history = OCEAHistoryManager(
-            hass, client, coordinator, entry.data[CONF_LOCAL_ID], entry.entry_id
-        )
-        history.async_start()
+        await client.validate_credentials()
+        resident = await client.get_resident()
+        resident_id = resident.id
+        if entry.unique_id is None:
+            existing = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, resident_id)
+            if existing is not None and existing.entry_id != entry.entry_id:
+                raise ConfigEntryError(
+                    "Another OCEA entry already belongs to this resident"
+                )
+            hass.config_entries.async_update_entry(entry, unique_id=resident_id)
+        elif resident_id != entry.unique_id:
+            raise ConfigEntryAuthFailed("OCEA resident does not match the configured account")
+    except OCEAResidentIdentityError as err:
+        session.detach()
+        raise ConfigEntryError("OCEA resident identity could not be verified") from err
+    except OCEAAuthError as err:
+        session.detach()
+        raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
+    except OCEADataError as err:
+        session.detach()
+        raise ConfigEntryError("OCEA account data is invalid") from err
+    except OCEAApiError as err:
+        session.detach()
+        if err.status == 401:
+            raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
+        if is_temporary_api_error(err):
+            raise ConfigEntryNotReady("OCEA account authentication unavailable") from err
+        raise ConfigEntryError("OCEA account authentication could not be verified") from err
+    except (ClientError, TimeoutError) as err:
+        session.detach()
+        raise ConfigEntryNotReady("OCEA account authentication unavailable") from err
     except BaseException:
         session.detach()
         raise
-    entry.async_on_unload(session.detach)
-    entry.async_on_unload(history.async_stop)
+    dwellings: dict[str, OCEADwellingRuntime] = {}
+    known_dwellings: dict[str, OCEADwelling] = {}
+    try:
+        valid_subentries = {}
+        for subentry_id, subentry in entry.subentries.items():
+            local_id = subentry.data.get(CONF_LOCAL_ID)
+            if not isinstance(local_id, str) or not local_id.strip():
+                _LOGGER.warning("Ignoring a configured OCEA dwelling with an invalid identifier")
+                continue
+            valid_subentries[subentry_id] = subentry
+        for subentry_id, subentry in list(valid_subentries.items()):
+            if subentry.unique_id is not None:
+                continue
+            local_id = subentry.data[CONF_LOCAL_ID]
+            if any(
+                other.subentry_id != subentry.subentry_id and other.unique_id == local_id
+                for other in entry.subentries.values()
+            ):
+                _LOGGER.warning("Ignoring a duplicate configured OCEA dwelling")
+                del valid_subentries[subentry_id]
+                continue
+            hass.config_entries.async_update_subentry(entry, subentry, unique_id=local_id)
+        await _async_reconcile_history_caches(hass, entry)
+    except BaseException:
+        session.detach()
+        raise
+    if _async_update_listener not in entry.update_listeners:
+        # Keep this listener on unload to reconcile subentry deletions while unloaded.
+        entry.add_update_listener(_async_update_listener)
+
+    async def stop_runtime() -> None:
+        errors = await asyncio.gather(
+            *(dwelling.history.async_stop() for dwelling in dwellings.values()),
+            return_exceptions=True,
+        )
+        removed = set(dwellings) - set(entry.subentries)
+        for subentry_id in removed:
+            if _dwelling_used_by_other_entry(hass, entry, dwellings[subentry_id].local_id):
+                continue
+            await history_store(
+                hass, history_storage_key(dwellings[subentry_id].local_id)
+            ).async_remove()
+        session.detach()
+        if error := next((item for item in errors if isinstance(item, Exception)), None):
+            raise error
+
+    try:
+        retry_discovery = False
+        temporary_failure = False
+        configured_ids = {
+            subentry.data[CONF_LOCAL_ID] for subentry in valid_subentries.values()
+        }
+        for reference in resident.dwellings:
+            try:
+                details = await client.get_dwelling_details(reference.id)
+                known_dwellings[reference.id] = OCEADwelling.from_sources(
+                    reference, details
+                )
+            except OCEAAuthError as err:
+                raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
+            except OCEADataError:
+                _LOGGER.warning("Ignoring an OCEA dwelling with invalid data")
+            except OCEAApiError as err:
+                if err.status == 401:
+                    raise ConfigEntryAuthFailed("OCEA account authentication failed") from err
+                if is_temporary_api_error(err):
+                    retry_discovery = True
+                    temporary_failure |= reference.id in configured_ids
+                    _LOGGER.warning("Unable to load an OCEA dwelling; discovery will be retried")
+                else:
+                    _LOGGER.warning("An OCEA dwelling is inaccessible (HTTP %s)", err.status)
+            except (ClientError, TimeoutError):
+                retry_discovery = True
+                temporary_failure |= reference.id in configured_ids
+                _LOGGER.warning("Unable to load an OCEA dwelling; discovery will be retried")
+
+        initialized = 0
+        for subentry_id, subentry in valid_subentries.items():
+            local_id = subentry.data[CONF_LOCAL_ID]
+            model = known_dwellings.get(local_id)
+            if model is None:
+                _LOGGER.warning(
+                    "Unable to initialize OCEA dwelling %s; it will remain unavailable",
+                    subentry_id,
+                )
+                continue
+            coordinator = OCEADataUpdateCoordinator(hass, client, entry, model)
+            try:
+                await coordinator.async_config_entry_first_refresh()
+            except ConfigEntryAuthFailed:
+                raise
+            except ConfigEntryNotReady:
+                temporary_failure = True
+                _LOGGER.warning(
+                    "Unable to initialize OCEA dwelling %s; it will remain unavailable",
+                    subentry_id,
+                )
+            except ConfigEntryError:
+                _LOGGER.warning(
+                    "Invalid data for OCEA dwelling %s; it will remain unavailable",
+                    subentry_id,
+                )
+                continue
+            else:
+                initialized += 1
+            history = OCEAHistoryManager(
+                hass,
+                client,
+                coordinator,
+                local_id,
+                history_storage_key(local_id),
+            )
+            dwellings[subentry_id] = OCEADwellingRuntime(
+                subentry_id, model, coordinator, history
+            )
+
+        if entry.subentries and not initialized and temporary_failure:
+            raise ConfigEntryNotReady("No OCEA dwelling could be initialized")
+        entry.runtime_data = OCEAAccountRuntime(session, client, dwellings, known_dwellings)
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        for dwelling in dwellings.values():
+            dwelling.history.async_start()
+        entry.async_on_unload(stop_runtime)
+        if retry_discovery:
+            @callback
+            def retry_dwelling_discovery(_now: datetime) -> None:
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+            entry.async_on_unload(
+                async_call_later(
+                    hass, timedelta(seconds=DEFAULT_SCAN_INTERVAL), retry_dwelling_discovery
+                )
+            )
+    except BaseException:
+        for dwelling in dwellings.values():
+            await dwelling.history.async_stop()
+        session.detach()
+        raise
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool:
-    """Unload a config entry."""
+    """Unload all dwelling entities."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove private cached readings, leaving recorder statistics intact."""
+    """Remove private dwelling caches, leaving Recorder statistics intact."""
+    ir.async_delete_issue(hass, DOMAIN, f"legacy_entry_{entry.entry_id}")
     await history_store(hass, entry.entry_id).async_remove()
+    known_ids = entry.data.get(CONF_KNOWN_LOCAL_IDS, [])
+    local_ids = {
+        local_id for local_id in known_ids if isinstance(local_id, str)
+    } if isinstance(known_ids, list) else set()
+    if isinstance((legacy_local_id := entry.data.get(CONF_LOCAL_ID)), str):
+        # An interrupted migration may have copied the cache before saving the entry.
+        local_ids.add(legacy_local_id)
+    local_ids.update(
+        local_id
+        for subentry in entry.subentries.values()
+        if isinstance((local_id := subentry.data.get(CONF_LOCAL_ID)), str)
+    )
+    for local_id in local_ids:
+        if not _dwelling_used_by_other_entry(hass, entry, local_id):
+            await history_store(hass, history_storage_key(local_id)).async_remove()

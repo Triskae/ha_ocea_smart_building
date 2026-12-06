@@ -63,15 +63,20 @@ Settings → Devices & Services → Add Integration → "OCEA Smart Building"
 - **Email**: your OCEA resident portal email
 - **Password**: your OCEA password
 
-If your account has one accessible dwelling, it is selected automatically. If
-several are accessible, choose the dwelling to monitor. Add the integration again
-to monitor another dwelling with the same account. Each dwelling can only be
-added once. The displayed occupation status is indicative, based on the dates
-supplied by OCEA, and does not determine access.
+The integration creates one Home Assistant entry for the OCEA account and a
+dwelling subentry for the selected dwelling. If your account has one accessible
+dwelling, it is selected automatically. If several are accessible, choose which
+one to monitor. To monitor another dwelling on the same account, open the
+integration entry and select **Add dwelling**; you do not need to enter the
+credentials again. OCEA dwelling and PDS identifiers are globally unique; a
+dwelling can only be added once, even if several accounts can access it. The displayed occupation
+status is indicative, based on the dates supplied by OCEA, and does not
+determine access.
 
-The integration's System Health page aggregates update status and per-meter
-reading availability across all loaded entries. After a failed update, cached
-readings for that entry are counted as unavailable until its next successful update.
+The integration's System Health page reports update status per configured
+dwelling and aggregates per-meter reading availability across loaded account
+entries. After a failed update, cached readings for that dwelling are counted as
+unavailable until its next successful update.
 
 ### Water meters
 
@@ -177,20 +182,46 @@ the repository. Do not share token output:
 
 Open Settings → Devices & Services → OCEA Smart Building, then select the native **Reconfigure** action.
 
-- The current email address is prefilled and can be changed.
+- The current email address is prefilled. A changed email can be saved only
+  when OCEA confirms the same resident identifier; another resident requires
+  a separate integration entry.
 - The stored password is never displayed. Leave the password field unchanged to keep it, or enter a new password to replace it.
 - Credentials are validated with OCEA before changes are saved.
 - Home Assistant reloads the integration only when the validated configuration has actually changed.
 
-If Home Assistant requests reauthentication, sign in with an OCEA account that
-can access the configured dwelling. A successful
-reauthentication also refreshes the entry name from the account. Both
-reauthentication and reconfiguration retain the selected dwelling. If it is
-missing or no longer accessible, restore access with OCEA and retry.
+If Home Assistant requests reauthentication, sign in with the same OCEA account
+used for the entry. A successful reauthentication also
+refreshes the account entry name. Reauthentication and reconfiguration retain
+all configured dwellings even if a dwelling is no longer accessible.
 
-To monitor a different dwelling, add another integration entry. Removing an
-entry also removes its devices and entities: review automations, dashboards and
-other references before removal. Imported Recorder statistics are not deleted.
+Removing a dwelling subentry removes its devices and entities and its private
+history cache; imported Recorder statistics are not deleted. Review automations,
+dashboards and other references before removal. Removing the account entry
+removes all of its dwelling subentries and their caches, but also leaves
+Recorder statistics intact.
+
+### Upgrading an existing installation
+
+Back up Home Assistant before upgrading. Single-dwelling entries using schema
+versions 1 or 2 are migrated to an account and a dwelling subentry without
+requiring network access. The resident identity is established after successful
+authentication. Existing leak entities and meter devices retain their identities
+and customizations. An older private history cache, when present, is copied to
+the dwelling cache. Until the resident identity is established, reauthentication
+requires the existing email and a dwelling listed on the account.
+
+Consumption from OCEA is historical data, not a real-time measurement. The
+former consumption sensors are intentionally not recreated; their registry
+entries may remain unavailable. Review dashboards, automations and Energy
+sources that referenced them. The integration does not explicitly delete their
+Recorder history, but retention is governed by Home Assistant and old sensor
+statistics are not merged into the new external statistics.
+
+Entries belonging to the same resident are not automatically merged. If more
+than one old entry resolves to the same account, the additional entry cannot
+finish setup; its configuration and history are retained for review. Do not
+remove it before backing up and reviewing its customizations and references.
+Unfinished development transitions remain unsupported.
 
 ## Energy dashboard
 
