@@ -57,8 +57,8 @@ PDS_FLUID_METADATA: dict[str, PdsFluidMetadata] = {
     "EauChaude": PdsFluidMetadata(
         api_unit="m3",
         dashboard_sensor_key="eau_chaude",
-        fluid_key="hot_water",
-        statistic_display_label="Hot water",
+        fluid_key="warm_water",
+        statistic_display_label="Warm water",
         statistic_unit_class=VolumeConverter.UNIT_CLASS,
         statistic_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
         supports_water_leak_sensors=True,
