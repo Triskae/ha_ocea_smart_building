@@ -1,0 +1,41 @@
+{
+  "local": {
+    "id": "DWELLING_EXAMPLE",
+    "batiment": "REDACTED",
+    "etage": "REDACTED",
+    "numeroPorte": "REDACTED",
+    "usage": "REDACTED",
+    "type": "REDACTED",
+    "surface": null,
+    "tantieme": 0.0,
+    "referenceClient": null,
+    "numeroLot": "REDACTED",
+    "isPatrimoineHarmonie": false,
+    "adresse": {
+      "numeroRue": "REDACTED",
+      "complement": "REDACTED",
+      "ville": "REDACTED",
+      "codePostal": "REDACTED",
+      "pays": "REDACTED"
+    },
+    "codeSite": "SITE_EXAMPLE",
+    "identificationLocal": "REDACTED"
+  },
+  "fluidesRestitues": [
+    {
+      "fluide": "EauFroide",
+      "typeDistribution": "CompteurDivisionnaire",
+      "typeReleve": "Tele"
+    }
+  ],
+  "lastOccupation": {
+    "nom": "REDACTED",
+    "prenom": "REDACTED",
+    "dateDebutOccupation": "2000-01-01T00:00:00"
+  },
+  "consentement": {
+    "isValid": false,
+    "lastUpdateConsentement": "2000-01-01T00:00:00",
+    "sourceModificationConsentement": "REDACTED"
+  }
+}

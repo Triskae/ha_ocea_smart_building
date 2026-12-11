@@ -1,5 +1,52 @@
 version: 1
 fixtures:
+  - file: devices/dwelling-list-response.json
+    operationId: getDwellingDevices
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/DwellingDeviceList'
+    source: Observed dwelling-device response from an authorized resident account.
+    evidence: observed
+    anonymization: One item retained; identifiers, serial and installation date replaced.
+  - file: devices/pds-correlated-response.json
+    operationId: getDevicesByPds
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/DeviceList'
+    source: Observed PDS device lookup from the same authorized resident account.
+    evidence: observed
+    anonymization: One corresponding item retained; identifiers, serial and installation date replaced.
+  - file: pds/correlated-list-response.json
+    operationId: getPds
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/PdsList'
+    source: Observed PDS list from the same authorized resident account.
+    evidence: observed
+    anonymization: One corresponding item retained; identifiers, location and coefficient replaced.
+  - file: consumption/dwelling-day-request.json
+    operationId: getDwellingConsumption
+    kind: request
+    schema: '#/components/schemas/ConsumptionQuery'
+    source: Daily dwelling consumption request made by the CLI.
+    evidence: observed
+    anonymization: Dates replaced with fictitious dates.
+  - file: consumption/dwelling-day-response.json
+    operationId: getDwellingConsumption
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/ConsumptionSeries'
+    source: Observed dwelling consumption response from an authorized resident account.
+    evidence: observed
+    anonymization: One reading retained; date, numeric values and boolean flags replaced.
+  - file: resident/goal-response.json
+    operationId: getGoal
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/Goal'
+    source: Observed goals response from an authorized resident account.
+    evidence: observed
+    anonymization: Null field values retained; no account identifiers included.
   - file: devices/pds-lookup-request.json
     operationId: getDevicesByPds
     kind: request
@@ -53,3 +100,75 @@ fixtures:
     source: Observed daily PDS response during a resident portal session.
     evidence: observed
     anonymization: One reading retained; date, numeric values and boolean flags replaced.
+  - file: resident/resident-response.json
+    operationId: getResident
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/Resident'
+    source: Observed resident response from an authorized resident account.
+    evidence: observed
+    anonymization: Minimized; identifiers, personal data, dates, categories and flags replaced.
+  - file: dwelling/dwelling-response.json
+    operationId: getDwelling
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/Dwelling'
+    source: Observed dwelling response from an authorized resident account.
+    evidence: observed
+    anonymization: Minimized; identifiers, address, dates, measurements, categories and flags replaced.
+  - file: dwelling/site-response.json
+    operationId: getSite
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/Site'
+    source: Observed site response from an authorized resident account.
+    evidence: observed
+    anonymization: Site identifier and category replaced.
+  - file: resident/links-response.json
+    operationId: getResidentLinks
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/ResidentLinks'
+    source: Observed resident links response from an authorized resident account.
+    evidence: observed
+    anonymization: Empty list; no account data included.
+  - file: measurements/dashboard-empty-response.json
+    operationId: getDashboardMeasurements
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/DashboardMeasurements'
+    source: Observed dashboard measurements response from an authorized resident account.
+    evidence: observed
+    anonymization: Empty list; no account data included.
+  - file: alerts/current-threshold-response.json
+    operationId: getCurrentThresholdAlerts
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/ThresholdAlertList'
+    source: Observed current threshold alerts from an authorized resident account.
+    evidence: observed
+    anonymization: Empty list; no account data included.
+  - file: alerts/threshold-history-response.json
+    operationId: getThresholdAlertHistory
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/ThresholdAlertList'
+    source: Observed threshold alert history from an authorized resident account.
+    evidence: observed
+    anonymization: Empty list; no account data included.
+  - file: alerts/current-dwelling-response.json
+    operationId: getCurrentDwellingAlerts
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/AlertList'
+    source: Observed current dwelling alerts from an authorized resident account.
+    evidence: observed
+    anonymization: Empty list; no account data included.
+  - file: alerts/dwelling-history-response.json
+    operationId: getDwellingAlertHistory
+    kind: response
+    status: '200'
+    schema: '#/components/schemas/AlertList'
+    source: Observed dwelling alert history from an authorized resident account.
+    evidence: observed
+    anonymization: Empty list; no account data included.

@@ -8,27 +8,29 @@ operations:
     path: /api/v1/alerte/depassement/encours
     domain: alerts
     source: "Portal client: getAlertesDepassementEnCours"
-    evidence: [discovered]
-    observations: []
-    note: Portal displays the current account-level threshold alerts.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal displays current account-level threshold alerts; the observed list was empty.
   - id: getThresholdAlertHistory
     access: read_only
     method: GET
     path: /api/v1/alerte/depassement/history
     domain: alerts
     source: "Portal client: getAlertesDepassementHistorique"
-    evidence: [discovered]
-    observations: []
-    note: Portal displays the account-level threshold alert history.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal displays the account-level threshold alert history; the observed list was empty.
   - id: getDwellingDevices
     access: read_only
     method: GET
     path: /api/v1/local/{localId}/appareils
     domain: devices
     source: "Portal client: getAppareilsFromLocalId"
-    evidence: [discovered]
-    observations: []
-    note: Portal maps the returned dwelling devices for display; no exchange was supplied.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: >-
+      An observed device list associates its pdsId with the PDS code, unlike
+      the device lookup by PDS identifier.
   - id: getDwelling
     access: read_only
     method: GET
@@ -71,18 +73,18 @@ operations:
     path: /api/v1/local/{localId}/dashboard/mesures
     domain: measurements
     source: "Portal client: getDashboardMesures and dashboard measurement mapping"
-    evidence: [discovered]
-    observations: []
-    note: Portal maps measurements for a monthly comfort dashboard; raw response is unobserved.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal maps monthly comfort measurements; the observed list was empty.
   - id: getDwellingConsumption
     access: read_only
     method: POST
     path: /api/v1/local/{localId}/conso/{fluide}
     domain: consumption
     source: "Portal client: getConsommations"
-    evidence: [discovered, implemented]
-    observations: []
-    note: Portal submits a period and granularity and graphs dwelling consumption; server behavior is unobserved.
+    evidence: [discovered, observed, verified, implemented]
+    observations: [request, response]
+    note: Portal submits a period and granularity; observed HTTP 200 responses contain dwelling consumption readings.
   - id: getPdsConsumption
     access: read_only
     method: POST
@@ -107,18 +109,18 @@ operations:
     path: /api/v1/local/{localId}/alertes/encours
     domain: alerts
     source: "Portal client: getAlertesEnCours"
-    evidence: [discovered]
-    observations: []
-    note: Portal displays current dwelling alerts after filtering for leaks.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal displays current dwelling alerts after filtering for leaks; the observed list was empty.
   - id: getDwellingAlertHistory
     access: read_only
     method: GET
     path: /api/v1/local/{localId}/alertes/terminees
     domain: alerts
     source: "Portal client: getAlertesTerminees"
-    evidence: [discovered]
-    observations: []
-    note: Portal displays completed dwelling alerts.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal displays completed dwelling alerts; the observed list was empty.
   - id: getConsumptionInsights
     access: read_only
     method: GET
@@ -134,9 +136,9 @@ operations:
     path: /api/v1/objectif
     domain: resident
     source: "Portal client: getCurrent"
-    evidence: [discovered]
-    observations: []
-    note: Portal displays the current consumption goals.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal displays consumption goals; both values in the observed object were null.
   - id: getResident
     access: read_only
     method: GET
@@ -152,18 +154,18 @@ operations:
     path: /api/v1/resident/elecType
     domain: resident
     source: "Portal client: getResidentElectype and profile display"
-    evidence: [discovered]
-    observations: []
-    note: Portal displays the resident electricity profile; response shape is unobserved.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal consumes a scalar electricity profile code; the observed response was HTTP 204 without a body.
   - id: getResidentLinks
     access: read_only
     method: GET
     path: /api/v1/resident/links
     domain: resident
     source: "Portal client: getResidentLinks and link display"
-    evidence: [discovered]
-    observations: []
-    note: Portal maps resident links for display; response shape is unobserved.
+    evidence: [discovered, observed]
+    observations: [request, response]
+    note: Portal maps resident links for display; the observed list was empty.
   - id: getSite
     access: read_only
     method: GET

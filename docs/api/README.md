@@ -3,10 +3,11 @@
 This independent, incomplete reference describes the resident API using the
 portal's client-side code delivered to the browser, observations of data
 available to an authenticated resident account, and this integration. Account
-data is accessible only within that account's permissions. It is not an
-official OCEA contract, an SDK, a guarantee of availability or an invitation
-to access data without authorization. Read the [read-only policy](READ_ONLY_POLICY.md)
-before using or extending it.
+data is accessible only within that account's permissions. It is not a
+complete service contract or an SDK, and is not an official OCEA contract.
+It is not a guarantee of availability or an
+invitation to access data without authorization. Read the
+[read-only policy](READ_ONLY_POLICY.md) before using or extending it.
 The inventory is limited to operations relevant to the integration's scope;
 it is not an exhaustive list of portal operations.
 
@@ -51,8 +52,8 @@ Evidence labels describe distinct aspects:
 
 The supplied request records identify a method and path; for the observed POSTs,
 they also include JSON bodies. They do not establish all request headers. The
-corresponding recorded responses are HTTP 200 JSON; they are examples, not
-proof that all other statuses or response shapes are impossible. Empty
+recorded responses include HTTP 200 JSON and an HTTP 204 without a body; they
+are examples, not proof that other statuses or response shapes are impossible. Empty
 `observations` means no exchange was supplied, not that the operation is
 unavailable. Fixtures are minimized excerpts and cover only some observations.
 
@@ -66,7 +67,8 @@ specific usage, not the method alone. Do not treat a GET as automatically safe.
 
 The generated portal client accepts 200 and 204 for the listed operations;
 this is client behavior, not proof the
-server returns each status. The integration currently accepts only 200 for API
+server returns each status for every operation. A 204 was observed for the
+electricity profile. The integration currently accepts only 200 for API
 JSON and retries once after a 401. The independent manual CLI also accepts
 only 200 JSON and covers resident, dwelling, dashboard, PDS and both consumption
 series reads, but not the PDS device lookup; coverage in the inventory refers
@@ -78,10 +80,10 @@ complete server contract. No query parameters are known for supported calls.
 ## Baseline
 
 The inventory contains **19** in-scope resident-API operations classified
-read-only. **19** are discovered; **7** have an observed request, **7** an
-observed response, and **7** have narrowly verified consultation behavior.
-The integration's Python client implements **7** of the 19
-read-only operations, leaving **12** not implemented at operation level.
+read-only. **19** are discovered; **17** have an observed request, **17** an
+observed response, and **8** have narrowly verified consultation behavior.
+The integration's Python client implements **7** of the 19 read-only
+operations, leaving **12** not implemented at operation level.
 Implementation does not imply full field or fluid coverage. The separate
 maintenance service observed in the capture is not counted as a resident API
 operation.
@@ -104,11 +106,19 @@ evidence before client changes. See [domain notes](domains/README.md).
 The supplied captures contain account data even where values look obfuscated.
 The [fixture manifest](fixtures/manifest.yaml) describes captured requests and
 responses, with selected entries reduced and sensitive values replaced.
-Placeholder dates, measurements, coefficients and flags are not observations
-of actual account values. The excerpts are independent and their placeholders
-do not establish relationships between fixtures. No comfort request or
+The OpenAPI document records categorical values known to date as enums. These
+lists describe declared or observed values and do not establish the complete
+set accepted or returned by the server; extend them when additional values are
+observed. It deliberately excludes
+account-specific scalar values and captured request/response payload examples.
+Placeholder identifiers, dates, measurements, categories, coefficients and
+flags are not observations of actual account values. The correlated PDS and
+device examples retain the relationship observed between the three lookups;
+other examples do not establish relationships between fixtures. The dashboard
+measurements, resident links and alert examples are empty lists and do not
+establish the structure of nonempty responses. No dated comfort request or
 response was present in the supplied captures, so no comfort fixture is
-provided. Do not copy raw captures
+provided for that operation. Do not copy raw captures
 into issues, logs, tests or the repository. Future fixtures must be minimized,
 reviewed for all personal information and identifiers, preserve only supported
 structure, and record their source, anonymization and evidence level. Do not
@@ -128,7 +138,8 @@ invent a response to fill a gap.
    OpenAPI validator:
 
    ```sh
-   uv run --python 3.14.2 --with pytest --with pyyaml \
+   uv run --python 3.14.2 --with homeassistant==2026.7.3 --with pytest --with pyyaml \
+     --with "jsonschema==4.25.1" \
      python -m pytest --noconftest -q tests/test_api_reference.py
    uvx --from "openapi-spec-validator==0.7.2" \
      openapi-spec-validator docs/api/openapi.yaml

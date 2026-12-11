@@ -2,9 +2,9 @@
 
 The portal has two separate dwelling-level reads: `getComfortMeasurements`
 for a dated series and `getDashboardMeasurements` for a dashboard summary.
-Neither is implemented by the Python client, and neither appears in the
-supplied offline captures. The following describes portal code, not observed
-server responses or a complete API contract.
+Neither is implemented by the Python client. The supplied dashboard response
+is an empty list; no dated comfort response was captured. The following
+describes portal code, not a complete API contract.
 
 ## Availability
 
@@ -32,6 +32,10 @@ The portal's client-side mapping reads each item's `valeurMin`, `valeurAvg`,
 decimal in this local mapping;
 that is not a property of the raw response. The day view graphs the mapped
 average; other views graph minimum, average and maximum.
+OpenAPI keeps the client-expected nullable numeric formats for the three
+measurements, and nullable strings for `datePeriode` and `unite`. These are
+client expectations; raw response types and nullability have not been
+confirmed by a capture.
 These are measurements, not accumulated consumption. Do not sum them as
 meter readings or infer the server's aggregation rules from the UI.
 
@@ -48,8 +52,9 @@ The portal calls `getDashboardMeasurements` and maps each result for display.
 It reads `fluide`, `moyenne`, `unite` and `dateDerniereReleve`, using fallback
 display values for missing data. The dashboard treats these as monthly
 comfort summaries; the time of the latest reading is distinct from the period
-represented by the average. Neither the response format nor the period
-boundaries are established by a capture.
+represented by the average. The empty captured list does not establish the
+format of an item or the period boundaries. The OpenAPI types document the
+client's expected measurement, unit and date values, not captured wire types.
 
 ## Future integration work
 
