@@ -258,8 +258,6 @@ applied when its period is rechecked; the time for a full pass depends on the
 amount of history. Missing readings are not estimated, and an omitted date is
 not treated as zero or as a deletion. Earlier readings from a replaced meter
 may not be requested from OCEA, but already imported readings are retained.
-The shared calendar-boundary calculation also supports monthly periods for
-possible future comfort history, but comfort data is not currently fetched.
 
 The integration uses `Europe/Paris` as its calendar convention; OCEA's actual
 aggregation timezone is not established. Daily values are assigned to the last

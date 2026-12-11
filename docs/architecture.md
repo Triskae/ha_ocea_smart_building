@@ -244,7 +244,8 @@ shutdown. It backfills inclusive periods through the end of each calendar year,
 bounded by the last completed day. After an HTTP 413 response, it reduces and
 persists the per-series technical range limit without changing the calendar-year
 boundary; successful ranges advance the cursor to the following day. The legacy
-stored `chunk_days` value of 90 is treated as uncapped. Concurrent history
+stored `chunk_days` value of 90 is treated as uncapped, even if it originally
+resulted from an HTTP 413 response. Concurrent history
 requests are capped at three per manager, while the shared API client also
 limits concurrent API requests across all dwellings. API and network errors during history
 requests leave the series cursor in place and use a persisted exponential retry
@@ -265,9 +266,7 @@ periods weekly using the same annual boundaries to find late corrections. When
 OCEA returns a changed daily value, the manager recalculates and republishes
 cumulative sums from the first changed day onward. A missing date is not
 synthesized as zero or interpreted as a deletion. The API's maximum supported
-period remains an empirical limit. The shared calendar-boundary calculation
-also supports monthly periods for possible future comfort history, but those
-data are not currently fetched. Requests currently encode each inclusive
+period remains an empirical limit. Requests currently encode each inclusive
 integration-side period with a midnight UTC start and a `23:59:59.999Z` end.
 The observed portal uses midnight UTC for both bounds, but the server's
 end-boundary semantics and data consolidation cannot be established from the

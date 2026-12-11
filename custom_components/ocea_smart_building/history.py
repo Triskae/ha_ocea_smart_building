@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import calendar
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from typing import Final, Literal
+from typing import Final
 from uuid import uuid4
 
 from aiohttp import ClientError
@@ -47,6 +46,7 @@ from .ocea.models import (
 
 _LOGGER = logging.getLogger(__name__)
 _LEGACY_CHUNK_DAYS: Final = 90
+_MAX_CHUNK_DAYS: Final = 366
 _MAX_CONCURRENT_REQUESTS: Final = 3
 _MAX_RETRIES: Final = 5
 _RETRY_BASE_SECONDS: Final = 60
@@ -124,20 +124,10 @@ def _history_start(occupation_start: date, meter: OCEAMeter) -> date:
 def _period_end(
     start: date,
     limit: date,
-    granularity: Literal["year", "month"],
     chunk_days: int | None,
 ) -> date:
-    """Return the inclusive end of a calendar period."""
-    if granularity == "year":
-        end = date(start.year, 12, 31)
-    elif granularity == "month":
-        end = date(
-            start.year,
-            start.month,
-            calendar.monthrange(start.year, start.month)[1],
-        )
-    else:
-        raise ValueError(f"Unsupported calendar granularity: {granularity}")
+    """Return the inclusive end of a calendar-year period."""
+    end = date(start.year, 12, 31)
     if chunk_days is not None:
         end = min(end, start + timedelta(days=chunk_days - 1))
     return min(end, limit)
@@ -328,7 +318,7 @@ def _load_histories(data: dict[str, object] | None) -> tuple[str, dict[str, Mete
         if chunk_days is not None and (
             not isinstance(chunk_days, int)
             or isinstance(chunk_days, bool)
-            or not 1 <= chunk_days <= _LEGACY_CHUNK_DAYS
+            or not 1 <= chunk_days <= _MAX_CHUNK_DAYS
         ):
             raise OCEAApiError("Invalid persisted consumption history")
         if chunk_days == _LEGACY_CHUNK_DAYS:
@@ -825,7 +815,7 @@ class OCEAHistoryManager:
         older_recheck = False
         if history.cursor <= today:
             request_start = history.cursor
-            end = _period_end(request_start, today, "year", history.chunk_days)
+            end = _period_end(request_start, today, history.chunk_days)
             advance_cursor = True
         elif (request_floor := history.request_floor or history.start) < today:
             old_history_end = today - timedelta(days=_RECENT_OVERLAP_DAYS)
@@ -836,9 +826,7 @@ class OCEAHistoryManager:
                 request_start = history.recheck_cursor or request_floor
                 if request_start > old_history_end:
                     request_start = request_floor
-                end = _period_end(
-                    request_start, old_history_end, "year", history.chunk_days
-                )
+                end = _period_end(request_start, old_history_end, history.chunk_days)
                 older_recheck = True
             else:
                 request_start = max(
@@ -901,9 +889,7 @@ class OCEAHistoryManager:
                                 1,
                                 min(history.chunk_days or range_days, range_days // 2),
                             )
-                            end = _period_end(
-                                request_start, end, "year", history.chunk_days
-                            )
+                            end = _period_end(request_start, end, history.chunk_days)
                             continue
                         break
                 if any(not request_start <= item.day <= end for item in items):

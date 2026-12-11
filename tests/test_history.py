@@ -8,7 +8,6 @@ from decimal import Decimal
 from functools import partial
 from hashlib import sha256
 from types import MappingProxyType
-from typing import Literal
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -447,39 +446,24 @@ def test_occupation_and_meter_dates_are_distinct() -> None:
 
 
 @pytest.mark.parametrize(
-    ("granularity", "start", "expected_end"),
+    ("start", "expected_end"),
     [
-        ("year", date(2024, 1, 1), date(2024, 12, 31)),
-        ("year", date(2024, 3, 15), date(2024, 12, 31)),
-        ("year", date(2024, 12, 31), date(2024, 12, 31)),
-        ("year", date(2025, 1, 1), date(2025, 12, 31)),
-        ("month", date(2024, 1, 1), date(2024, 1, 31)),
-        ("month", date(2024, 2, 10), date(2024, 2, 29)),
-        ("month", date(2023, 2, 10), date(2023, 2, 28)),
-        ("month", date(2024, 4, 15), date(2024, 4, 30)),
-        ("month", date(2024, 12, 20), date(2024, 12, 31)),
+        (date(2024, 1, 1), date(2024, 12, 31)),
+        (date(2024, 3, 15), date(2024, 12, 31)),
+        (date(2024, 12, 31), date(2024, 12, 31)),
+        (date(2025, 1, 1), date(2025, 12, 31)),
     ],
 )
-def test_history_period_end_uses_calendar_granularity(
-    granularity: Literal["year", "month"], start: date, expected_end: date
-) -> None:
-    """Return the end of the selected calendar period."""
-    assert _period_end(start, date(2027, 12, 31), granularity, None) == expected_end
+def test_history_period_end_uses_calendar_year(start: date, expected_end: date) -> None:
+    """Return the end of the calendar year."""
+    assert _period_end(start, date(2027, 12, 31), None) == expected_end
 
 
 def test_history_period_end_applies_limit_and_adaptive_cap() -> None:
     """Bound calendar periods by the available date or technical HTTP 413 cap."""
     start = date(2026, 3, 20)
-    assert _period_end(start, date(2026, 4, 15), "year", None) == date(2026, 4, 15)
-    assert _period_end(start, date(2026, 12, 31), "year", 10) == date(2026, 3, 29)
-    assert _period_end(start, date(2026, 12, 31), "month", 10) == date(2026, 3, 29)
-
-
-def test_history_period_granularities_are_independent() -> None:
-    start = date(2024, 3, 15)
-    limit = date(2024, 12, 31)
-    assert _period_end(start, limit, "year", None) == date(2024, 12, 31)
-    assert _period_end(start, limit, "month", None) == date(2024, 3, 31)
+    assert _period_end(start, date(2026, 4, 15), None) == date(2026, 4, 15)
+    assert _period_end(start, date(2026, 12, 31), 10) == date(2026, 3, 29)
 
 
 def test_history_restores_legacy_chunk_days() -> None:
@@ -514,6 +498,21 @@ def test_history_restores_legacy_chunk_days() -> None:
     assert isinstance(meters, dict)
     assert meters["legacy-default"]["chunk_days"] is None
     assert meters["adaptive"]["chunk_days"] == 45
+
+
+@pytest.mark.parametrize(("chunk_days", "valid"), [(183, True), (366, True), (367, False)])
+def test_history_restores_annual_chunk_limit(chunk_days: int, valid: bool) -> None:
+    """Accept persisted annual limits and reject values beyond one year."""
+    data = _serialize_histories(
+        "generation",
+        {"meter": MeterHistory(date(2024, 1, 1), date(2024, 1, 1), chunk_days=chunk_days)},
+    )
+    if not valid:
+        with pytest.raises(OCEAApiError, match="Invalid persisted consumption history"):
+            _load_histories(data)
+        return
+    _, histories = _load_histories(data)
+    assert histories["meter"].chunk_days == chunk_days
 
 
 @pytest.mark.parametrize(
@@ -1295,7 +1294,41 @@ async def test_old_history_recheck_uses_calendar_periods(hass: HomeAssistant) ->
     assert synchronizer._histories[key].recheck_cursor == date(2025, 1, 1)
 
 
-async def test_backfill_splits_a_range_rejected_for_size(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("installation", "now", "expected_ranges", "expected_cursor", "expected_chunk"),
+    [
+        (
+            "2024-01-03",
+            datetime(2024, 4, 15, tzinfo=UTC),
+            [
+                ("2024-01-03", "2024-04-14"),
+                ("2024-01-03", "2024-02-22"),
+                ("2024-02-23", "2024-04-13"),
+            ],
+            date(2024, 4, 14),
+            51,
+        ),
+        (
+            "2024-01-01",
+            datetime(2025, 6, 15, tzinfo=UTC),
+            [
+                ("2024-01-01", "2024-12-31"),
+                ("2024-01-01", "2024-07-01"),
+                ("2024-07-02", "2024-12-31"),
+            ],
+            date(2025, 1, 1),
+            183,
+        ),
+    ],
+)
+async def test_backfill_splits_a_range_rejected_for_size(
+    hass: HomeAssistant,
+    installation: str,
+    now: datetime,
+    expected_ranges: list[tuple[str, str]],
+    expected_cursor: date,
+    expected_chunk: int,
+) -> None:
     """Retry a 413 period with a smaller persisted range."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     entry.add_to_hass(hass)
@@ -1316,7 +1349,7 @@ async def test_backfill_splits_a_range_rejected_for_size(hass: HomeAssistant) ->
         }),
         OCEAConsumptionSeries.from_api({"unite": "m3", "consommations": []}),
     ]
-    meter = _meter()
+    meter = _meter(installation)
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(
         OCEAData(
@@ -1331,7 +1364,7 @@ async def test_backfill_splits_a_range_rejected_for_size(hass: HomeAssistant) ->
     with (
         patch(
             "custom_components.ocea_smart_building.history.dt_util.now",
-            return_value=datetime(2024, 4, 15, tzinfo=UTC),
+            return_value=now,
         ),
         patch("custom_components.ocea_smart_building.history.async_add_external_statistics"),
     ):
@@ -1345,22 +1378,14 @@ async def test_backfill_splits_a_range_rejected_for_size(hass: HomeAssistant) ->
         await restarted._async_sync()
 
     requests = [call.args[2] for call in client.get_pds_consumption.call_args_list]
-    assert (requests[0]["debut"][:10], requests[0]["fin"][:10]) == (
-        "2024-01-03",
-        "2024-04-14",
-    )
-    assert (requests[1]["debut"][:10], requests[1]["fin"][:10]) == (
-        "2024-01-03",
-        "2024-02-22",
-    )
-    assert (requests[2]["debut"][:10], requests[2]["fin"][:10]) == (
-        "2024-02-23",
-        "2024-04-13",
+    assert [(request["debut"][:10], request["fin"][:10]) for request in requests] == (
+        expected_ranges
     )
     assert restarted._histories is not None
     history = restarted._histories[_meter_statistic_id("local", meter)]
-    assert history.cursor == date(2024, 4, 14)
-    assert history.chunk_days == 51
+    assert history.cursor == expected_cursor
+    assert history.chunk_days == expected_chunk
+    assert history.days[date(2024, 1, 3)] == Decimal("0.1")
 
 
 async def test_history_requests_respect_concurrency_limit(hass: HomeAssistant) -> None:
