@@ -701,15 +701,21 @@ def test_history_identity_uses_only_dwelling_and_pds_and_fluid_in_statistic_id()
     assert _history_id("local", _meter(fluid="EauChaude")) == key
     assert _history_id("other", meter) != key
     assert _history_id("local", _meter(pds_id="pds-2")) != key
-    assert _meter_statistic_id("local", meter) == f"{DOMAIN}:{key}_cold_water_consumption"
+    assert _meter_statistic_id("local", meter) == f"{DOMAIN}:{key}_water_consumption"
     assert _meter_statistic_id("local", _meter("2025-01-01", pds_id="pds-1")) == (
         _meter_statistic_id("local", meter)
     )
     dwelling_key = sha256(b"local").hexdigest()
     assert _dwelling_history_id("local") == dwelling_key
     assert _dwelling_history_id("other") != dwelling_key
+    assert _dwelling_statistic_id("local", "EauFroide") == (
+        f"{DOMAIN}:{dwelling_key}_water_consumption"
+    )
     assert _dwelling_statistic_id("local", "EauChaude") == (
-        f"{DOMAIN}:{dwelling_key}_hot_water_consumption"
+        f"{DOMAIN}:{dwelling_key}_warm_water_consumption"
+    )
+    assert _meter_statistic_id("local", _meter(fluid="EauChaude")) == (
+        f"{DOMAIN}:{key}_warm_water_consumption"
     )
     ids = {
         factory(fluid)
@@ -727,9 +733,16 @@ def test_statistic_names_put_serial_after_local_id() -> None:
     assert _dwelling_metadata("local", "EauFroide")["name"] == (
         "OCEA - local - Cold water consumption"
     )
+    cold_meter = _meter(fluid="EauFroide")
+    assert _meter_metadata("local", cold_meter)["name"] == (
+        f"OCEA - local - {cold_meter.serial_number} - Cold water consumption"
+    )
+    assert _dwelling_metadata("local", "EauChaude")["name"] == (
+        "OCEA - local - Warm water consumption"
+    )
     meter = _meter(fluid="EauChaude")
     assert _meter_metadata("local", meter)["name"] == (
-        f"OCEA - local - {meter.serial_number} - Hot water consumption"
+        f"OCEA - local - {meter.serial_number} - Warm water consumption"
     )
     assert meter.serial_number not in _dwelling_metadata("local", "EauChaude")["name"]
 
@@ -815,7 +828,7 @@ async def test_dwelling_history_backfill_correction_and_restore(
         )
         label = {
             "EauFroide": "Cold water",
-            "EauChaude": "Hot water",
+            "EauChaude": "Warm water",
             CETC_FLUID: "Heating energy",
         }[fluid]
         assert metadata[statistic_id][1]["name"] == f"OCEA - local - {label} consumption"
@@ -1996,7 +2009,7 @@ def test_current_readings_reject_invalid_decimal(value: Decimal) -> None:
         (
             "EauFroide",
             "m3",
-            "cold_water",
+            "water",
             "Cold water",
             "volume",
             UnitOfVolume.CUBIC_METERS,
@@ -2004,8 +2017,8 @@ def test_current_readings_reject_invalid_decimal(value: Decimal) -> None:
         (
             "EauChaude",
             "m3",
-            "hot_water",
-            "Hot water",
+            "warm_water",
+            "Warm water",
             "volume",
             UnitOfVolume.CUBIC_METERS,
         ),
@@ -2416,7 +2429,7 @@ async def test_invalid_meter_does_not_block_other_meters(hass: HomeAssistant) ->
         await synchronizer._async_sync()
     add.assert_called_once()
     assert add.call_args.args[1]["name"] == (
-        f"OCEA - local - {_history_id('local', good_meter)[:8]} - Hot water consumption"
+        f"OCEA - local - {_history_id('local', good_meter)[:8]} - Warm water consumption"
     )
 
 

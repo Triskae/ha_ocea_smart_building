@@ -77,7 +77,7 @@ schema. It uses `Temperature` and `Hygrometrie` for comfort and defines the
 fluid groups `Eau`, `Chauffage`, `Thermique`, `Electricite`, `Gaz`,
 `Temperature` and `Hygrometrie`. The water PDS and dashboard observations
 contain `EauFroide` and `m3`. The integration recognizes `m3` for cold and
-hot water and `kWh` for `Cetc`; this does not establish all server units.
+warm water and `kWh` for `Cetc`; this does not establish all server units.
 The portal uses display labels `m3` for volume, `kWh` for energy and `U` for
 heating allocators. Its comfort graph labels use °C and % for temperature and
 humidity, respectively. Display labels do not establish the raw units returned
