@@ -8,7 +8,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_LOCAL_ID
+from .const import CONF_LOCAL_ID, PDS_FLUID_METADATA
 from .coordinator import OCEAConfigEntry, OCEADataUpdateCoordinator
 
 # Meter identifiers and location details can identify a dwelling.
@@ -93,11 +93,14 @@ def _coordinator_data_diagnostics(
     if data is None:
         return None
 
+    allowed_totals = {
+        metadata.dashboard_sensor_key for metadata in PDS_FLUID_METADATA.values()
+    }
     return {
         "totals": {
             key: float(value)
             for key, value in data.totals.items()
-            if key in {"eau_froide", "eau_chaude", "cetc"}
+            if key in allowed_totals
         },
         "meters": [
             {

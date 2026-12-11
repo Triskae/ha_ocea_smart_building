@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
 from unittest.mock import Mock
 
+import pytest
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
@@ -18,6 +20,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.ocea_smart_building.const import (
     CONF_LOCAL_ID,
     DOMAIN,
+    PDS_FLUID_METADATA,
     SUBENTRY_TYPE_DWELLING,
 )
 from custom_components.ocea_smart_building.coordinator import (
@@ -64,7 +67,7 @@ def _coordinator_data(pds_id: str, fluid: str, value: str) -> OCEAData:
         },
     )
     return OCEAData(
-        totals={"eau_froide": Decimal(value)},
+        totals={PDS_FLUID_METADATA[fluid].dashboard_sensor_key: Decimal(value)},
         meters={
             meter.identifier: OCEAMeterReading(
                 meter=meter,
@@ -199,7 +202,7 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
                 "last_update_success": False,
                 "last_error_type": "UpdateFailed",
                 "data": {
-                    "totals": {"eau_froide": 4.56},
+                    "totals": {"eau_chaude": 4.56},
                     "meters": [
                         {
                             "meter": {
@@ -234,6 +237,41 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
     ]
     assert runtime.client.is_authenticated is False
     assert runtime.session.mock_calls == []
+
+
+async def test_diagnostics_filter_totals_using_fluid_metadata(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Include new metadata keys and exclude totals not in the metadata."""
+    monkeypatch.setitem(
+        PDS_FLUID_METADATA,
+        "NewFluid",
+        replace(PDS_FLUID_METADATA["EauFroide"], dashboard_sensor_key="new_total"),
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_EMAIL: EMAIL})
+    entry.add_to_hass(hass)
+    subentry = _add_subentry(hass, entry, "local-only", 1)
+    runtime = _runtime({})
+    coordinator = Mock(
+        spec=OCEADataUpdateCoordinator,
+        data=OCEAData(
+            totals={"new_total": Decimal("12.34"), "unknown": Decimal(5)},
+            meters={},
+        ),
+        last_update_success=True,
+        last_exception=None,
+    )
+    history = OCEAHistoryManager(hass, runtime.client, coordinator, "local-only", "only")
+    runtime.dwellings[subentry.subentry_id] = OCEADwellingRuntime(
+        subentry.subentry_id, "local-only", coordinator, history
+    )
+    entry.runtime_data = runtime
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diagnostics["dwellings"][0]["coordinator"]["data"]["totals"] == {
+        "new_total": 12.34
+    }
 
 
 async def test_diagnostics_without_configured_dwellings(hass: HomeAssistant) -> None:
