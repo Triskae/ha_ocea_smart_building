@@ -136,9 +136,16 @@ invent a response to fill a gap.
      python -m pytest --noconftest -q tests/test_api_reference.py
    uvx --from "openapi-spec-validator==0.7.2" \
      openapi-spec-validator docs/api/openapi.yaml
+   go run github.com/mikefarah/yq/v4@v4.45.4 -i \
+     'sort_keys(..)' docs/api/openapi.yaml
+   git diff -- docs/api/openapi.yaml
    uv run --python 3.14.2 --with "jsonschema==4.25.1" --with pyyaml \
      python scripts/validate_api_fixtures.py
    ```
+
+The pinned Mike Farah `yq` command sorts mapping keys recursively, without
+sorting arrays. CI checks the key order without enforcing YAML formatting;
+the local command rewrites the file, so review the diff after running it.
 
 The validators are development-only tools, pinned in CI; they are not installed
 by the integration. They validate the full OpenAPI 3.1 document rather than
