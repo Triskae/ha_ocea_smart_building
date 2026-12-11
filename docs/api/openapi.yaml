@@ -1,463 +1,414 @@
-components:
-  parameters:
-    codeSite:
-      description: Site identifier used to retrieve the site configuration.
-      in: path
-      name: codeSite
-      required: true
-      schema: {type: string}
-    fluide:
+openapi: 3.1.0
+info:
+  title: OCEA resident API - read-only reference
+  version: 0.1.0
+  description: >-
+    Independent, incomplete reference derived from the resident portal and the
+    integration, not an official contract. Portal declarations do not establish
+    current availability, authorization, absence of every side effect, or a
+    complete response schema. Recorded HTTP 200 responses and request
+    directions are identified in the inventory; generated-client support for
+    HTTP 204 does not establish that the service returns it. See README.md
+    and READ_ONLY_POLICY.md. No captured response values or request payload
+    examples are embedded in this document; schemas describe field roles,
+    known types and currently known categorical values.
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/resident:
+    get:
+      operationId: getResident
+      x-ocea-access-mode: read-only
+      summary: Read the current resident and occupations
+      responses:
+        '200':
+          description: Resident information; the integration requires the identity fields below.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Resident'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/resident/elecType:
+    get:
+      operationId: getElectricityProfile
+      x-ocea-access-mode: read-only
+      summary: Read the resident electricity profile
+      responses:
+        '200':
+          description: Electricity profile code returned as the response value.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ElectricityProfile'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/resident/links:
+    get:
+      operationId: getResidentLinks
+      x-ocea-access-mode: read-only
+      summary: Read resident links
+      responses:
+        '200': {description: Links response; its complete schema is unknown.}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/objectif:
+    get:
+      operationId: getGoal
+      x-ocea-access-mode: read-only
+      summary: Read consumption goals
+      responses:
+        '200':
+          description: Goals; field types and presence are not established.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eauFroide:
+                    description: Cold-water consumption goal; type and unit are not established.
+                  eauChaude:
+                    description: Warm-water consumption goal; type and unit are not established.
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/site/{codeSite}:
+    parameters:
+      - {$ref: '#/components/parameters/codeSite'}
+    get:
+      operationId: getSite
+      x-ocea-access-mode: read-only
+      summary: Read site configuration
+      responses:
+        '200':
+          description: Site configuration; complete schema is unknown.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  codeSite:
+                    type: string
+                    description: Site identifier associated with this configuration.
+                  type:
+                    type: string
+                    enum: [Disabled, Conso, Documentaire]
+                    description: >-
+                      Site categories known from the portal; extend the list
+                      when additional values are observed.
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getDwelling
+      x-ocea-access-mode: read-only
+      summary: Read dwelling details and advertised fluids
+      responses:
+        '200':
+          description: Dwelling information; complete schema is unknown.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Dwelling'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/appareils:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getDwellingDevices
+      x-ocea-access-mode: read-only
+      summary: Read devices for a dwelling
+      responses:
+        '200':
+          description: >-
+            Device fields consumed by the portal's shared PDS/device mapper.
+            This response shape is inferred from portal usage; no direct
+            dwelling-device exchange was supplied.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceList'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/pds:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getPds
+      x-ocea-access-mode: read-only
+      summary: Read dwelling measurement points
+      responses:
+        '200':
+          description: Measurement points.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PdsList'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/appareils:
+    post:
+      operationId: getDevicesByPds
+      x-ocea-access-mode: read-only
+      summary: Read devices associated with measurement points
       description: >-
-        Fluid code used to scope the request; known codes are listed in the Fluid schema. Availability depends on the operation and account.
+        The portal sends PDS identifiers and maps the returned device metadata.
+        A supplied request and HTTP 200 list show the same lookup. The
+        integration uses it too. This evidence indicates a query, not an
+        equipment update, but does not establish invisible server effects.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DevicesRequest'}
+      responses:
+        '200':
+          description: Devices associated with the requested points.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceList'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/dashboard/consos:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getDashboardConsumption
+      x-ocea-access-mode: read-only
+      summary: Read dashboard consumption totals
+      responses:
+        '200':
+          description: Dashboard consumption by fluid.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DashboardConsumptionList'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/dashboard/mesures:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getDashboardMeasurements
+      x-ocea-access-mode: read-only
+      summary: Read dashboard measurements
+      description: >-
+        The portal uses this separate monthly summary for comfort. Its
+        mapping reads fluid, average, unit, and latest-reading-date fields;
+        availability and complete response constraints are unknown.
+      responses:
+        '200':
+          description: Dashboard measurements as used by the portal.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    fluide:
+                      $ref: '#/components/schemas/Fluid'
+                      description: Fluid measured by this dashboard item.
+                    moyenne:
+                      description: >-
+                        The portal displays this value or a fallback when absent
+                        or null; the raw numeric representation is unknown.
+                    unite:
+                      description: The portal displays this value or an empty fallback.
+                    dateDerniereReleve:
+                      description: >-
+                        The portal converts this value to a date when present;
+                        the raw date format is unknown.
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/conso/{fluide}:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+      - {$ref: '#/components/parameters/fluide'}
+    post:
+      operationId: getDwellingConsumption
+      x-ocea-access-mode: read-only
+      summary: Read dwelling consumption for a fluid
+      description: >-
+        The portal submits a date range and granularity and graphs the returned
+        dwelling consumption. Both Python clients also request this series.
+        No exchange was supplied for this operation. Portal usage indicates a
+        query, not a consumption update.
+      requestBody: {$ref: '#/components/requestBodies/ConsumptionQuery'}
+      responses:
+        '200': {$ref: '#/components/responses/ConsumptionSeries'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/pds/{pdsId}/conso:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+      - {$ref: '#/components/parameters/pdsId'}
+    post:
+      operationId: getPdsConsumption
+      x-ocea-access-mode: read-only
+      summary: Read consumption for a measurement point
+      description: >-
+        The portal submits a date range and granularity to render a graph.
+        Supplied daily and monthly requests and HTTP 200 responses contain
+        consumption readings. Both Python clients request this series.
+        The evidence indicates a query, not an equipment update.
+      requestBody: {$ref: '#/components/requestBodies/ConsumptionQuery'}
+      responses:
+        '200': {$ref: '#/components/responses/ConsumptionSeries'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/comfort/{fluide}:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+      - {$ref: '#/components/parameters/fluide'}
+    post:
+      operationId: getComfortMeasurements
+      x-ocea-access-mode: read-only
+      summary: Read comfort measurements
+      description: >-
+        The portal submits date filters and consumes interior measurements for
+        a graph. Supported fluid and granularity values are not established by
+        the supplied captures. No update or equipment control is evident from
+        that use.
+      requestBody: {$ref: '#/components/requestBodies/ConsumptionQuery'}
+      responses:
+        '200':
+          description: Measurement response; only the portal's interior fields are known.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Comfort'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/maitriser/{fluideGroupe}:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+      - {$ref: '#/components/parameters/fluideGroupe'}
+    get:
+      operationId: getConsumptionInsights
+      x-ocea-access-mode: read-only
+      summary: Read consumption averages and estimated breakdown
+      responses:
+        '200':
+          description: Portal insights; breakdown categories are theoretical.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  consoStart:
+                    description: Start date associated with the insight period; raw format is unknown.
+                  valuePerMonth:
+                    description: Monthly consumption value used by the insight view; type and unit are unknown.
+                  valuePerDay:
+                    description: Daily consumption value used by the insight view; type and unit are unknown.
+                  unite:
+                    description: Unit associated with the insight values; raw value is not established.
+                  consos:
+                    type: [array, 'null']
+                    description: >-
+                      The portal maps the entries as theoretical breakdown
+                      values; the complete response is unknown.
+                    items:
+                      type: object
+                      properties:
+                        value:
+                          description: Value assigned to this theoretical breakdown category; type and unit are unknown.
+                        consoLabel:
+                          description: Portal display label for this theoretical breakdown category.
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/alertes/encours:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getCurrentDwellingAlerts
+      x-ocea-access-mode: read-only
+      summary: Read current dwelling alerts
+      responses:
+        '200': {$ref: '#/components/responses/Alerts'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/local/{localId}/alertes/terminees:
+    parameters:
+      - {$ref: '#/components/parameters/localId'}
+    get:
+      operationId: getDwellingAlertHistory
+      x-ocea-access-mode: read-only
+      summary: Read completed dwelling alerts
+      responses:
+        '200': {$ref: '#/components/responses/Alerts'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/alerte/depassement/encours:
+    get:
+      operationId: getCurrentThresholdAlerts
+      x-ocea-access-mode: read-only
+      summary: Read current threshold alerts
+      responses:
+        '200': {$ref: '#/components/responses/ThresholdAlerts'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+  /api/v1/alerte/depassement/history:
+    get:
+      operationId: getThresholdAlertHistory
+      x-ocea-access-mode: read-only
+      summary: Read threshold alert history
+      responses:
+        '200': {$ref: '#/components/responses/ThresholdAlerts'}
+        '204': {$ref: '#/components/responses/PortalNoContent'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    localId:
+      name: localId
       in: path
-      name: fluide
       required: true
+      description: OCEA dwelling identifier used to scope the request.
+      schema: {type: string, minLength: 1, pattern: '\S'}
+    pdsId:
+      name: pdsId
+      in: path
+      required: true
+      description: OCEA measurement-point identifier used to scope the request.
+      schema: {type: string, minLength: 1, pattern: '\S'}
+    fluide:
+      name: fluide
+      in: path
+      required: true
+      description: >-
+        Fluid code used to scope the request; known codes are listed in the
+        Fluid schema. Availability depends on the operation and account.
       schema:
+        type: string
         allOf:
           - {$ref: '#/components/schemas/Fluid'}
-        type: string
     fluideGroupe:
-      description: >-
-        Fluid group values known from the portal; extend the list when additional values are observed.
-      in: path
       name: fluideGroupe
+      in: path
       required: true
+      description: >-
+        Fluid group values known from the portal; extend the list when
+        additional values are observed.
       schema:
-        enum: [Eau, Chauffage, Thermique, Electricite, Gaz, Temperature, Hygrometrie]
         type: string
-    localId:
-      description: OCEA dwelling identifier used to scope the request.
+        enum: [Eau, Chauffage, Thermique, Electricite, Gaz, Temperature, Hygrometrie]
+    codeSite:
+      name: codeSite
       in: path
-      name: localId
       required: true
-      schema: {minLength: 1, pattern: '\S', type: string}
-    pdsId:
-      description: OCEA measurement-point identifier used to scope the request.
-      in: path
-      name: pdsId
-      required: true
-      schema: {minLength: 1, pattern: '\S', type: string}
+      description: Site identifier used to retrieve the site configuration.
+      schema: {type: string}
   requestBodies:
     ConsumptionQuery:
+      description: The date range and granularity sent by the portal and client.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ConsumptionQuery'}
-      description: The date range and granularity sent by the portal and client.
   responses:
-    Alerts:
-      content:
-        application/json:
-          schema:
-            items: {$ref: '#/components/schemas/Alert'}
-            type: array
-      description: Dwelling alert list as consumed by the portal.
+    PortalNoContent:
+      description: The portal client accepts 204; the Python client accepts only 200.
     ConsumptionSeries:
+      description: Dated consumption series; complete field constraints are unknown.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ConsumptionSeries'}
-      description: Dated consumption series; complete field constraints are unknown.
-    PortalNoContent:
-      description: The portal client accepts 204; the Python client accepts only 200.
-    ThresholdAlerts:
+    Alerts:
+      description: Dwelling alert list as consumed by the portal.
       content:
         application/json:
           schema:
-            items: {$ref: '#/components/schemas/ThresholdAlert'}
             type: array
+            items: {$ref: '#/components/schemas/Alert'}
+    ThresholdAlerts:
       description: Threshold alert list as consumed by the portal.
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {$ref: '#/components/schemas/ThresholdAlert'}
   schemas:
-    Alert:
-      properties:
-        dateDebut:
-          description: Date when the alert began; raw format is not established.
-        dateFin:
-          description: Date when the alert ended, if present; raw format is not established.
-        debitMoyen:
-          description: Average flow reported for the alert; unit and raw type are unknown.
-        emplacementAppareil:
-          description: Location of the device associated with the alert; raw type is unknown.
-        fluide:
-          $ref: '#/components/schemas/Fluid'
-          description: Fluid associated with the alert.
-        niveau:
-          description: >-
-            Alert levels declared by the portal; their semantics are not established.
-          enum: [Zero, Un, Deux, Trois, NonDetermine]
-          type: string
-        numeroSerieAppareil:
-          description: Serial number of the device associated with the alert; raw type is unknown.
-        perteTotale:
-          description: Total loss reported for the alert; unit and raw type are unknown.
-        typeAlerte:
-          description: >-
-            Alert categories known to date; extend the list when additional values are observed.
-          enum: [Fuite, Declipsage, Depassement, Residuel, Autre]
-          type: string
-      type: object
-    Comfort:
-      properties:
-        interieur:
-          description: Indoor comfort measurements returned for the requested period.
-          items:
-            description: One indoor measurement summary.
-            properties:
-              datePeriode:
-                description: Date or period associated with the measurement; raw format is unknown.
-              unite:
-                description: >-
-                  Unit associated with the measurement; raw value and server constraints are not established.
-              valeurAvg:
-                description: >-
-                  Average indoor measurement for the period. The portal multiplies and rounds it for display; raw type is unknown.
-              valeurMax:
-                description: Maximum indoor measurement for the period.
-              valeurMin:
-                description: Minimum indoor measurement for the period.
-            type: object
-          type: array
-      type: object
-    Consent:
-      description: >-
-        Consent information as mapped by the portal; this is distinct from the boolean consentement field on a consumption item.
-      properties:
-        isValid:
-          description: >-
-            The portal uses this as a consent validity flag; its response type is nullable boolean in the supplied structures.
-          type: [boolean, 'null']
-        lastUpdateConsentement:
-          description: >-
-            The portal converts this to a date when available. The server format is unknown.
-          type: [string, 'null']
-        sourceModificationConsentement:
-          description: >-
-            The portal maps this to a source of modification.
-          type: [string, 'null']
-      type: [object, 'null']
-    ConsumptionItem:
-      properties:
-        consentement:
-          description: >-
-            The integration accepts a boolean or null on consumption items. This is not the resident or dwelling consent object.
-          type: [boolean, 'null']
-        date:
-          description: >-
-            The integration parses ISO dates and timestamps, including offsets; server formats and period boundaries are not established.
-          type: [string, 'null']
-        emplacement:
-          description: >-
-            The integration recognizes a string or null for heating allocator items; other types remain unclassified. This identifies the reading's reported location.
-        fuiteEstimee:
-          description: >-
-            The integration accepts numbers, strings or null. The unit and complete server representation are unknown.
-          type: [number, string, 'null']
-        isEstimated:
-          description: >-
-            The integration recognizes boolean or null for known consumption variants, but preserves other values in its unclassified fallback.
-        type:
-          description: >-
-            Consumption variants known to date; extend the list when additional values are observed.
-          enum:
-            - ConsommationResponse
-            - ConsommationEauResponse
-            - ConsommationRfcResponse
-            - null
-          type: [string, 'null']
-        valeur:
-          description: >-
-            The integration parses numbers and decimal strings, including decimal commas. Other values are treated as unavailable.
-          type: [number, string, 'null']
-        valeurCoefficientee:
-          description: >-
-            The integration recognizes numbers, strings or null for heating allocator items; other types remain unclassified. This is the coefficient-adjusted reading value.
-      type: object
-    ConsumptionQuery:
-      properties:
-        debut:
-          description: Start of the requested period; exact format and inclusivity are not established.
-          type: string
-        fin:
-          description: End of the requested period; exact format and inclusivity are not established.
-          type: string
-        granularity:
-          description: >-
-            Granularities used by the portal. Operation-specific server limits and boundaries are not established.
-          enum: [Day, Month, Hour]
-          type: string
-      type: object
-    ConsumptionSeries:
-      properties:
-        consommations:
-          description: Dated consumption readings returned for the requested period.
-          items:
-            $ref: '#/components/schemas/ConsumptionItem'
-            description: One reading within the consumption series.
-          type: array
-        unite:
-          $ref: '#/components/schemas/ConsumptionUnit'
-          description: Unit used by the dated consumption readings.
-      type: object
-    ConsumptionUnit:
-      description: >-
-        Unit values known to date; extend the list when additional values are observed. Resource-specific constraints are not established.
-      enum: [m3, kWh, null]
-      type: [string, 'null']
-    DashboardConsumption:
-      properties:
-        fluide:
-          $ref: '#/components/schemas/Fluid'
-          description: Fluid associated with the dashboard total.
-        unite:
-          $ref: '#/components/schemas/ConsumptionUnit'
-          description: Unit for the dashboard consumption value.
-        valeur:
-          description: >-
-            The integration parses numbers and decimal strings, including decimal commas. The captured response type does not establish all possible server representations.
-          type: [number, string, 'null']
-      type: object
-    DashboardConsumptionList:
-      items: {$ref: '#/components/schemas/DashboardConsumption'}
-      type: array
-    Device:
-      description: >-
-        The portal's shared equipment mapper consumes these fields from both device lookups. The dwelling-specific response has not been directly observed.
-      properties:
-        datePose:
-          description: >-
-            The integration accepts a string or null for a matched device. The complete server date format is unknown.
-          type: [string, 'null']
-        fc:
-          description: The integration accepts a number or null for a matched device.
-          type: [number, 'null']
-        id:
-          description: Opaque device identifier; its format is not established.
-          minLength: 1
-          pattern: '\S'
-          type: string
-        numeroSerie:
-          description: The integration accepts a string or null for a matched device.
-          type: [string, 'null']
-        pdsId:
-          description: PDS identifier required to associate the device.
-          minLength: 1
-          pattern: '\S'
-          type: string
-      required: [pdsId]
-      type: object
-    DeviceList:
-      items: {$ref: '#/components/schemas/Device'}
-      type: array
-    DevicesRequest:
-      properties:
-        pdsIds:
-          description: PDS identifiers whose associated device metadata is requested.
-          items:
-            description: Identifier of one point of service to look up.
-            minLength: 1
-            pattern: '\S'
-            type: string
-          type: array
-      required: [pdsIds]
-      type: object
-    Dwelling:
-      properties:
-        adresse:
-          description: Address data at the response root.
-          properties:
-            codePostal:
-              description: Postal code.
-              type: [string, 'null']
-            complement:
-              description: Additional address information.
-              type: [string, 'null']
-            numeroRue:
-              description: Street number.
-              type: [string, 'null']
-            pays:
-              description: Country.
-              type: [string, 'null']
-            ville:
-              description: City or locality.
-              type: [string, 'null']
-          type: [object, 'null']
-        batiment:
-          description: Building designation at the response root.
-          type: [string, 'null']
-        codePostal:
-          description: Root-level postal code.
-          type: [string, 'null']
-        codeSite:
-          description: Site identifier associated with the dwelling.
-          type: [string, 'null']
-        complement:
-          description: Root-level additional address information.
-          type: [string, 'null']
-        consentement:
-          $ref: '#/components/schemas/Consent'
-          description: Consent details associated with the dwelling.
-        dateDebutOccupation:
-          description: Occupation start date; exact representation is unknown.
-          type: [string, 'null']
-        etage:
-          description: Floor designation at the response root.
-          type: [string, 'null']
-        fluidesRestitues:
-          description: >-
-            Advertised fluids used by the portal to select available views; the integration expects a list. Availability is account-specific.
-          items:
-            properties:
-              fluide:
-                $ref: '#/components/schemas/Fluid'
-                description: Fluid advertised for this dwelling.
-              typeDistribution:
-                description: >-
-                  Distribution categories declared by the portal.
-                enum:
-                  - NonApplicable
-                  - CompteurDivisionnaire
-                  - CompteGeneral
-                  - SousCompteurGeneral
-                  - Sectorisation
-                  - null
-                type: [string, 'null']
-              typeReleve:
-                $ref: '#/components/schemas/ReadingType'
-                description: Reading method advertised for the fluid.
-            type: object
-          type: [array, 'null']
-        id:
-          description: Root-level dwelling identifier; relation to local.id is not established.
-          type: [string, 'null']
-        identificationLocal:
-          description: Local identification code or label; format is unknown.
-          type: [string, 'null']
-        isPatrimoineHarmonie:
-          description: Whether the dwelling is tagged as part of Harmonie patrimoine.
-          type: [boolean, 'null']
-        lastOccupation:
-          description: The portal maps the last occupant when present.
-          properties:
-            dateDebutOccupation:
-              description: Date/time representation; exact format is unknown.
-              type: [string, 'null']
-            nom:
-              description: Family name of the last occupant.
-              type: [string, 'null']
-            prenom:
-              description: Given name of the last occupant.
-              type: [string, 'null']
-          type: [object, 'null']
-        local:
-          description: Dwelling details required by the integration.
-          properties:
-            adresse:
-              description: Address fields may be absent or null.
-              properties:
-                codePostal:
-                  description: Postal code.
-                  type: [string, 'null']
-                complement:
-                  description: Additional address information.
-                  type: [string, 'null']
-                numeroRue:
-                  description: Street number.
-                  type: [string, 'null']
-                pays:
-                  description: Country.
-                  type: [string, 'null']
-                ville:
-                  description: City or locality.
-                  type: [string, 'null']
-              type: object
-            batiment:
-              description: Building designation; a string or null may be supplied.
-              type: [string, 'null']
-            codeSite:
-              description: Site identifier associated with the dwelling.
-              type: [string, 'null']
-            etage:
-              description: Floor designation; a string or null may be supplied.
-              type: [string, 'null']
-            id:
-              description: Opaque dwelling identifier; its format is not established.
-              minLength: 1
-              pattern: '\S'
-              type: string
-            identificationLocal:
-              description: Local identification code or label; format is unknown.
-              type: [string, 'null']
-            isPatrimoineHarmonie:
-              description: Whether the dwelling is tagged as part of Harmonie patrimoine.
-              type: [boolean, 'null']
-            numeroLot:
-              description: Lot number associated with the dwelling.
-              type: [string, 'null']
-            numeroPorte:
-              description: Door number; a string or null may be supplied.
-              type: [string, 'null']
-            referenceClient:
-              description: Client reference associated with the dwelling; format is unknown.
-            surface:
-              description: Dwelling surface; unit and raw representation are unknown.
-            tantieme:
-              description: Dwelling share or allocation ratio; scale is not established.
-              type: [number, 'null']
-            type:
-              description: Dwelling type code; its business meaning and values are not established.
-              type: [string, 'null']
-            usage:
-              description: Dwelling use classification; the known value set is not established.
-              type: [string, 'null']
-          required: [id, adresse]
-          type: object
-        nom:
-          description: Family name returned at the dwelling response root.
-          type: [string, 'null']
-        numeroLot:
-          description: Lot number associated with the dwelling.
-          type: [string, 'null']
-        numeroPorte:
-          description: Door number at the response root.
-          type: [string, 'null']
-        numeroRue:
-          description: Root-level street number.
-          type: [string, 'null']
-        pays:
-          description: Root-level country.
-          type: [string, 'null']
-        prenom:
-          description: Given name returned at the dwelling response root.
-          type: [string, 'null']
-        referenceClient:
-          description: Client reference associated with the dwelling; format is unknown.
-        surface:
-          description: Dwelling surface at the response root; unit and raw representation are unknown.
-        tantieme:
-          description: Dwelling share or allocation ratio at the response root.
-          type: [number, 'null']
-        type:
-          description: Dwelling type code at the response root.
-          type: [string, 'null']
-        usage:
-          description: Dwelling use classification at the response root.
-          type: [string, 'null']
-        ville:
-          description: Root-level city or locality.
-          type: [string, 'null']
-      required: [local]
-      type: object
-    ElectricityProfile:
-      description: >-
-        Electricity profile codes declared by the portal. Add values if additional codes are observed.
-      enum:
-        - ChauffageChauffeEau
-        - ChauffageNoChauffeEau
-        - NoChauffageChauffeEau
-        - NoChauffageNoChauffeEau
-        - NoResponse
-      type: string
     Fluid:
-      description: >-
-        Fluid identifiers declared by the portal. The declaration does not establish availability for every operation or account.
+      type: [string, 'null']
       enum:
         - Rfc
         - Cetc
@@ -477,496 +428,608 @@ components:
         - CO2
         - Inconnu
         - null
-      type: [string, 'null']
-    Pds:
-      properties:
-        code:
-          description: Optional PDS source code; its format is not established.
-          minLength: 1
-          pattern: '\S'
-          type: string
-        emplacement:
-          description: >-
-            The integration accepts a string or null for supported PDS; strings appear in the supplied observation.
-          type: [string, 'null']
-        fce:
-          description: The integration accepts a number or null for supported PDS.
-          type: [number, 'null']
-        fluide:
-          $ref: '#/components/schemas/Fluid'
-          description: Fluid measured at this point of service.
-        id:
-          description: OCEA PDS resource identifier, distinct from its optional source code.
-          minLength: 1
-          pattern: '\S'
-          type: string
-        typeReleve:
-          $ref: '#/components/schemas/ReadingType'
-          description: Reading method reported for this point of service.
-      required: [id]
-      type: object
-    PdsList:
-      items: {$ref: '#/components/schemas/Pds'}
-      type: array
-    ReadingType:
       description: >-
-        Reading types known to date; extend the list when additional values are observed. The integration accepts a string or null.
-      enum: [NonApplicable, Visuelle, Radio, Tele, null]
+        Fluid identifiers declared by the portal. The declaration does not
+        establish availability for every operation or account.
+    ElectricityProfile:
+      type: string
+      enum:
+        - ChauffageChauffeEau
+        - ChauffageNoChauffeEau
+        - NoChauffageChauffeEau
+        - NoChauffageNoChauffeEau
+        - NoResponse
+      description: >-
+        Electricity profile codes declared by the portal. Add values if
+        additional codes are observed.
+    ConsumptionUnit:
       type: [string, 'null']
+      enum: [m3, kWh, null]
+      description: >-
+        Unit values known to date; extend the list when additional values are
+        observed. Resource-specific constraints are not established.
     Resident:
+      type: object
+      required: [resident]
       properties:
-        civilite:
-          description: Resident title or form of address at the response root.
-          type: [string, 'null']
-        codeClient:
-          description: Customer reference code; format is unknown.
-          type: [string, 'null']
-        consentement:
-          $ref: '#/components/schemas/Consent'
-          description: Resident consent details.
-        dateAccountDisabled:
-          description: Account disablement date at the response root; exact format is unknown.
-          type: [string, 'null']
-        dateLastConnection:
-          description: Date of the resident's most recent connection; exact format is unknown.
-          type: [string, 'null']
-        email:
-          description: Resident email address at the response root.
-          type: [string, 'null']
-        externalIdentity:
-          description: External identity data at the response root; nested structure is unknown.
-        id:
-          description: Root-level resident identifier; relation to resident.id is not established.
-          type: [string, 'null']
-        isWelcomeModaleDisplayed:
-          description: Whether the portal welcome modal has been displayed.
-          type: [boolean, 'null']
-        logOutCallbackUrl:
-          description: Callback URL used by the portal during logout.
-          type: [string, 'null']
-        nom:
-          description: Resident family name at the response root.
-          type: [string, 'null']
-        nomClient:
-          description: Customer name associated with the resident account.
-          type: [string, 'null']
+        resident:
+          type: object
+          required: [id]
+          description: Resident details required by the integration.
+          properties:
+            id:
+              type: string
+              minLength: 1
+              pattern: '\S'
+              description: Opaque resident identifier; its format and stability are not established.
+            nom:
+              type: [string, 'null']
+              description: Resident family name.
+            email:
+              type: [string, 'null']
+              description: Resident email address.
+            telephone:
+              type: [string, 'null']
+              description: Resident telephone number.
+            civilite:
+              type: [string, 'null']
+              description: Resident title or form of address.
+            prenom:
+              type: [string, 'null']
+              description: The integration expects a string when present.
+            isWelcomeModaleDisplayed:
+              type: [boolean, 'null']
+              description: Whether the portal welcome modal has been displayed.
+            dateAccountDisabled:
+              type: [string, 'null']
+              description: Account disablement date; exact format is unknown.
+            dateLastConnection:
+              type: [string, 'null']
+              description: Date/time representation; exact format is unknown.
+            externalIdentity:
+              description: External identity data; its nested structure is unknown.
+        occupations:
+          type: [array, 'null']
+          description: The portal maps occupations; the integration expects a list.
+          items:
+            type: object
+            required: [logementId]
+            properties:
+              residentId:
+                type: [string, 'null']
+                description: Resident identifier associated with the occupation; its format is not established.
+              logementId:
+                type: string
+                minLength: 1
+                pattern: '\S'
+                description: The integration expects a nonempty dwelling identifier; its format is not established.
+              dateDebut:
+                type: [string, 'null']
+                description: >-
+                  Date/time representation; the portal converts this field to
+                  a date and the integration interprets offset-aware ISO
+                  timestamps.
+              dateFin:
+                type: [string, 'null']
+                description: >-
+                  The integration interprets null as an open-ended occupation
+                  and otherwise expects an offset-aware ISO timestamp.
+              typeOccupation:
+                type: [string, 'null']
+                enum: [Proprietaire, Occupant, null]
+                description: >-
+                  Occupation categories known from the portal; extend the list
+                  when additional values are observed.
         notifications:
+          type: [array, 'null']
           description: The portal reads notification settings when present.
           items:
+            type: object
             properties:
+              typeNotificationResident:
+                type: [string, 'null']
+                description: Notification category associated with the resident.
               configurationNotification:
+                type: [object, 'null']
                 description: Resident notification delivery settings.
                 properties:
                   notifMail:
+                    type: [boolean, 'null']
                     description: Whether email notifications are enabled.
-                    type: [boolean, 'null']
                   notifSms:
-                    description: Whether SMS notifications are enabled.
                     type: [boolean, 'null']
-                type: [object, 'null']
-              typeNotificationResident:
-                description: Notification category associated with the resident.
-                type: [string, 'null']
-            type: object
-          type: [array, 'null']
-        occupations:
-          description: The portal maps occupations; the integration expects a list.
-          items:
-            properties:
-              dateDebut:
-                description: >-
-                  Date/time representation; the portal converts this field to a date and the integration interprets offset-aware ISO timestamps.
-                type: [string, 'null']
-              dateFin:
-                description: >-
-                  The integration interprets null as an open-ended occupation and otherwise expects an offset-aware ISO timestamp.
-                type: [string, 'null']
-              logementId:
-                description: The integration expects a nonempty dwelling identifier; its format is not established.
-                minLength: 1
-                pattern: '\S'
-                type: string
-              residentId:
-                description: Resident identifier associated with the occupation; its format is not established.
-                type: [string, 'null']
-              typeOccupation:
-                description: >-
-                  Occupation categories known from the portal; extend the list when additional values are observed.
-                enum: [Proprietaire, Occupant, null]
-                type: [string, 'null']
-            required: [logementId]
-            type: object
-          type: [array, 'null']
-        prenom:
-          description: Resident given name at the response root.
+                    description: Whether SMS notifications are enabled.
+        consentement:
+          $ref: '#/components/schemas/Consent'
+          description: Resident consent details.
+        nomClient:
           type: [string, 'null']
-        resident:
-          description: Resident details required by the integration.
+          description: Customer name associated with the resident account.
+        codeClient:
+          type: [string, 'null']
+          description: Customer reference code; format is unknown.
+        logOutCallbackUrl:
+          type: [string, 'null']
+          description: Callback URL used by the portal during logout.
+        id:
+          type: [string, 'null']
+          description: Root-level resident identifier; relation to resident.id is not established.
+        nom:
+          type: [string, 'null']
+          description: Resident family name at the response root.
+        prenom:
+          type: [string, 'null']
+          description: Resident given name at the response root.
+        email:
+          type: [string, 'null']
+          description: Resident email address at the response root.
+        telephone:
+          type: [string, 'null']
+          description: Resident telephone number at the response root.
+        civilite:
+          type: [string, 'null']
+          description: Resident title or form of address at the response root.
+        dateAccountDisabled:
+          type: [string, 'null']
+          description: Account disablement date at the response root; exact format is unknown.
+        dateLastConnection:
+          type: [string, 'null']
+          description: Date of the resident's most recent connection; exact format is unknown.
+        isWelcomeModaleDisplayed:
+          type: [boolean, 'null']
+          description: Whether the portal welcome modal has been displayed.
+        externalIdentity:
+          description: External identity data at the response root; nested structure is unknown.
+    Dwelling:
+      type: object
+      required: [local]
+      properties:
+        local:
+          type: object
+          required: [id, adresse]
+          description: Dwelling details required by the integration.
           properties:
-            civilite:
-              description: Resident title or form of address.
-              type: [string, 'null']
-            dateAccountDisabled:
-              description: Account disablement date; exact format is unknown.
-              type: [string, 'null']
-            dateLastConnection:
-              description: Date/time representation; exact format is unknown.
-              type: [string, 'null']
-            email:
-              description: Resident email address.
-              type: [string, 'null']
-            externalIdentity:
-              description: External identity data; its nested structure is unknown.
             id:
-              description: Opaque resident identifier; its format and stability are not established.
+              type: string
               minLength: 1
               pattern: '\S'
-              type: string
-            isWelcomeModaleDisplayed:
-              description: Whether the portal welcome modal has been displayed.
+              description: Opaque dwelling identifier; its format is not established.
+            batiment:
+              type: [string, 'null']
+              description: Building designation; a string or null may be supplied.
+            etage:
+              type: [string, 'null']
+              description: Floor designation; a string or null may be supplied.
+            numeroPorte:
+              type: [string, 'null']
+              description: Door number; a string or null may be supplied.
+            usage:
+              type: [string, 'null']
+              description: Dwelling use classification; the known value set is not established.
+            type:
+              type: [string, 'null']
+              description: Dwelling type code; its business meaning and values are not established.
+            numeroLot:
+              type: [string, 'null']
+              description: Lot number associated with the dwelling.
+            codeSite:
+              type: [string, 'null']
+              description: Site identifier associated with the dwelling.
+            identificationLocal:
+              type: [string, 'null']
+              description: Local identification code or label; format is unknown.
+            isPatrimoineHarmonie:
               type: [boolean, 'null']
-            nom:
-              description: Resident family name.
-              type: [string, 'null']
-            prenom:
-              description: The integration expects a string when present.
-              type: [string, 'null']
-            telephone:
-              description: Resident telephone number.
-              type: [string, 'null']
-          required: [id]
-          type: object
-        telephone:
-          description: Resident telephone number at the response root.
+              description: Whether the dwelling is tagged as part of Harmonie patrimoine.
+            adresse:
+              type: object
+              description: Address fields may be absent or null.
+              properties:
+                numeroRue:
+                  type: [string, 'null']
+                  description: Street number.
+                complement:
+                  type: [string, 'null']
+                  description: Additional address information.
+                codePostal:
+                  type: [string, 'null']
+                  description: Postal code.
+                ville:
+                  type: [string, 'null']
+                  description: City or locality.
+                pays:
+                  type: [string, 'null']
+                  description: Country.
+            surface:
+              description: Dwelling surface; unit and raw representation are unknown.
+            tantieme:
+              type: [number, 'null']
+              description: Dwelling share or allocation ratio; scale is not established.
+            referenceClient:
+              description: Client reference associated with the dwelling; format is unknown.
+        id:
           type: [string, 'null']
-      required: [resident]
+          description: Root-level dwelling identifier; relation to local.id is not established.
+        batiment:
+          type: [string, 'null']
+          description: Building designation at the response root.
+        etage:
+          type: [string, 'null']
+          description: Floor designation at the response root.
+        numeroPorte:
+          type: [string, 'null']
+          description: Door number at the response root.
+        usage:
+          type: [string, 'null']
+          description: Dwelling use classification at the response root.
+        type:
+          type: [string, 'null']
+          description: Dwelling type code at the response root.
+        surface:
+          description: Dwelling surface at the response root; unit and raw representation are unknown.
+        tantieme:
+          type: [number, 'null']
+          description: Dwelling share or allocation ratio at the response root.
+        referenceClient:
+          description: Client reference associated with the dwelling; format is unknown.
+        numeroLot:
+          type: [string, 'null']
+          description: Lot number associated with the dwelling.
+        isPatrimoineHarmonie:
+          type: [boolean, 'null']
+          description: Whether the dwelling is tagged as part of Harmonie patrimoine.
+        adresse:
+          type: [object, 'null']
+          description: Address data at the response root.
+          properties:
+            numeroRue:
+              type: [string, 'null']
+              description: Street number.
+            complement:
+              type: [string, 'null']
+              description: Additional address information.
+            codePostal:
+              type: [string, 'null']
+              description: Postal code.
+            ville:
+              type: [string, 'null']
+              description: City or locality.
+            pays:
+              type: [string, 'null']
+              description: Country.
+        codeSite:
+          type: [string, 'null']
+          description: Site identifier associated with the dwelling.
+        identificationLocal:
+          type: [string, 'null']
+          description: Local identification code or label; format is unknown.
+        numeroRue:
+          type: [string, 'null']
+          description: Root-level street number.
+        complement:
+          type: [string, 'null']
+          description: Root-level additional address information.
+        ville:
+          type: [string, 'null']
+          description: Root-level city or locality.
+        codePostal:
+          type: [string, 'null']
+          description: Root-level postal code.
+        pays:
+          type: [string, 'null']
+          description: Root-level country.
+        nom:
+          type: [string, 'null']
+          description: Family name returned at the dwelling response root.
+        prenom:
+          type: [string, 'null']
+          description: Given name returned at the dwelling response root.
+        dateDebutOccupation:
+          type: [string, 'null']
+          description: Occupation start date; exact representation is unknown.
+        fluidesRestitues:
+          type: [array, 'null']
+          description: >-
+            Advertised fluids used by the portal to select available views;
+            the integration expects a list. Availability is account-specific.
+          items:
+            type: object
+            properties:
+              fluide:
+                $ref: '#/components/schemas/Fluid'
+                description: Fluid advertised for this dwelling.
+              typeDistribution:
+                type: [string, 'null']
+                enum:
+                  - NonApplicable
+                  - CompteurDivisionnaire
+                  - CompteGeneral
+                  - SousCompteurGeneral
+                  - Sectorisation
+                  - null
+                description: >-
+                  Distribution categories declared by the portal.
+              typeReleve:
+                $ref: '#/components/schemas/ReadingType'
+                description: Reading method advertised for the fluid.
+        lastOccupation:
+          type: [object, 'null']
+          description: The portal maps the last occupant when present.
+          properties:
+            nom:
+              type: [string, 'null']
+              description: Family name of the last occupant.
+            prenom:
+              type: [string, 'null']
+              description: Given name of the last occupant.
+            dateDebutOccupation:
+              type: [string, 'null']
+              description: Date/time representation; exact format is unknown.
+        consentement:
+          $ref: '#/components/schemas/Consent'
+          description: Consent details associated with the dwelling.
+    Consent:
+      type: [object, 'null']
+      description: >-
+        Consent information as mapped by the portal; this is distinct from the
+        boolean consentement field on a consumption item.
+      properties:
+        isValid:
+          type: [boolean, 'null']
+          description: >-
+            The portal uses this as a consent validity flag; its response type
+            is nullable boolean in the supplied structures.
+        sourceModificationConsentement:
+          type: [string, 'null']
+          description: >-
+            The portal maps this to a source of modification.
+        lastUpdateConsentement:
+          type: [string, 'null']
+          description: >-
+            The portal converts this to a date when available. The server
+            format is unknown.
+    ReadingType:
+      type: [string, 'null']
+      enum: [NonApplicable, Visuelle, Radio, Tele, null]
+      description: >-
+        Reading types known to date; extend the list when additional values
+        are observed. The integration accepts a string or null.
+    PdsList:
+      type: array
+      items: {$ref: '#/components/schemas/Pds'}
+    Pds:
       type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: OCEA PDS resource identifier, distinct from its optional source code.
+        code:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: Optional PDS source code; its format is not established.
+        fluide:
+          $ref: '#/components/schemas/Fluid'
+          description: Fluid measured at this point of service.
+        typeReleve:
+          $ref: '#/components/schemas/ReadingType'
+          description: Reading method reported for this point of service.
+        emplacement:
+          type: [string, 'null']
+          description: >-
+            The integration accepts a string or null for supported PDS;
+            strings appear in the supplied observation.
+        fce:
+          type: [number, 'null']
+          description: The integration accepts a number or null for supported PDS.
+    DeviceList:
+      type: array
+      items: {$ref: '#/components/schemas/Device'}
+    Device:
+      type: object
+      description: >-
+        The portal's shared equipment mapper consumes these fields from both
+        device lookups. The dwelling-specific response has not been directly
+        observed.
+      required: [pdsId]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: Opaque device identifier; its format is not established.
+        pdsId:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: PDS identifier required to associate the device.
+        numeroSerie:
+          type: [string, 'null']
+          description: The integration accepts a string or null for a matched device.
+        fc:
+          type: [number, 'null']
+          description: The integration accepts a number or null for a matched device.
+        datePose:
+          type: [string, 'null']
+          description: >-
+            The integration accepts a string or null for a matched device.
+            The complete server date format is unknown.
+    DevicesRequest:
+      type: object
+      required: [pdsIds]
+      properties:
+        pdsIds:
+          type: array
+          description: PDS identifiers whose associated device metadata is requested.
+          items:
+            type: string
+            minLength: 1
+            pattern: '\S'
+            description: Identifier of one point of service to look up.
+    DashboardConsumptionList:
+      type: array
+      items: {$ref: '#/components/schemas/DashboardConsumption'}
+    DashboardConsumption:
+      type: object
+      properties:
+        fluide:
+          $ref: '#/components/schemas/Fluid'
+          description: Fluid associated with the dashboard total.
+        valeur:
+          type: [number, string, 'null']
+          description: >-
+            The integration parses numbers and decimal strings, including
+            decimal commas. The captured response type does not establish all
+            possible server representations.
+        unite:
+          $ref: '#/components/schemas/ConsumptionUnit'
+          description: Unit for the dashboard consumption value.
+    ConsumptionQuery:
+      type: object
+      properties:
+        debut:
+          type: string
+          description: Start of the requested period; exact format and inclusivity are not established.
+        fin:
+          type: string
+          description: End of the requested period; exact format and inclusivity are not established.
+        granularity:
+          type: string
+          enum: [Day, Month, Hour]
+          description: >-
+            Granularities used by the portal. Operation-specific server limits
+            and boundaries are not established.
+    ConsumptionSeries:
+      type: object
+      properties:
+        unite:
+          $ref: '#/components/schemas/ConsumptionUnit'
+          description: Unit used by the dated consumption readings.
+        consommations:
+          type: array
+          description: Dated consumption readings returned for the requested period.
+          items:
+            $ref: '#/components/schemas/ConsumptionItem'
+            description: One reading within the consumption series.
+    ConsumptionItem:
+      type: object
+      properties:
+        date:
+          type: [string, 'null']
+          description: >-
+            The integration parses ISO dates and timestamps, including offsets;
+            server formats and period boundaries are not established.
+        valeur:
+          type: [number, string, 'null']
+          description: >-
+            The integration parses numbers and decimal strings, including
+            decimal commas. Other values are treated as unavailable.
+        isEstimated:
+          description: >-
+            The integration recognizes boolean or null for known consumption
+            variants, but preserves other values in its unclassified fallback.
+        consentement:
+          type: [boolean, 'null']
+          description: >-
+            The integration accepts a boolean or null on consumption items.
+            This is not the resident or dwelling consent object.
+        type:
+          type: [string, 'null']
+          enum:
+            - ConsommationResponse
+            - ConsommationEauResponse
+            - ConsommationRfcResponse
+            - null
+          description: >-
+            Consumption variants known to date; extend the list when additional
+            values are observed.
+        fuiteEstimee:
+          type: [number, string, 'null']
+          description: >-
+            The integration accepts numbers, strings or null. The unit and
+            complete server representation are unknown.
+        valeurCoefficientee:
+          description: >-
+            The integration recognizes numbers, strings or null for heating
+            allocator items; other types remain unclassified. This is the
+            coefficient-adjusted reading value.
+        emplacement:
+          description: >-
+            The integration recognizes a string or null for heating allocator
+            items; other types remain unclassified. This identifies the
+            reading's reported location.
+    Comfort:
+      type: object
+      properties:
+        interieur:
+          type: array
+          description: Indoor comfort measurements returned for the requested period.
+          items:
+            type: object
+            description: One indoor measurement summary.
+            properties:
+              valeurMin:
+                description: Minimum indoor measurement for the period.
+              valeurAvg:
+                description: >-
+                  Average indoor measurement for the period. The portal
+                  multiplies and rounds it for display; raw type is unknown.
+              valeurMax:
+                description: Maximum indoor measurement for the period.
+              datePeriode:
+                description: Date or period associated with the measurement; raw format is unknown.
+              unite:
+                description: >-
+                  Unit associated with the measurement; raw value and server
+                  constraints are not established.
+    Alert:
+      type: object
+      properties:
+        niveau:
+          type: string
+          enum: [Zero, Un, Deux, Trois, NonDetermine]
+          description: >-
+            Alert levels declared by the portal; their semantics are not
+            established.
+        dateDebut:
+          description: Date when the alert began; raw format is not established.
+        dateFin:
+          description: Date when the alert ended, if present; raw format is not established.
+        fluide:
+          $ref: '#/components/schemas/Fluid'
+          description: Fluid associated with the alert.
+        typeAlerte:
+          type: string
+          enum: [Fuite, Declipsage, Depassement, Residuel, Autre]
+          description: >-
+            Alert categories known to date; extend the list when additional
+            values are observed.
+        numeroSerieAppareil:
+          description: Serial number of the device associated with the alert; raw type is unknown.
+        emplacementAppareil:
+          description: Location of the device associated with the alert; raw type is unknown.
+        perteTotale:
+          description: Total loss reported for the alert; unit and raw type are unknown.
+        debitMoyen:
+          description: Average flow reported for the alert; unit and raw type are unknown.
     ThresholdAlert:
+      type: object
       properties:
         dateDebut:
           description: Date when the threshold alert began; raw format is not established.
         dateFin:
           description: Date when the threshold alert ended, if present; raw format is not established.
-        emplacementAppareil:
-          description: Location of the device associated with the alert; raw type is unknown.
         fluide:
           $ref: '#/components/schemas/Fluid'
           description: Fluid associated with the threshold alert.
         numeroSerieAppareil:
           description: Serial number of the device associated with the alert; raw type is unknown.
-        seuil:
-          description: Threshold value associated with the alert; unit and raw type are unknown.
+        emplacementAppareil:
+          description: Location of the device associated with the alert; raw type is unknown.
         volumeDepassement:
           description: Consumption volume above the configured threshold; unit and raw type are unknown.
-      type: object
-  securitySchemes:
-    bearerAuth:
-      scheme: bearer
-      type: http
-info:
-  description: >-
-    Independent, incomplete reference derived from the resident portal and the integration, not an official contract. Portal declarations do not establish current availability, authorization, absence of every side effect, or a complete response schema. Recorded HTTP 200 responses and request directions are identified in the inventory; generated-client support for HTTP 204 does not establish that the service returns it. See README.md and READ_ONLY_POLICY.md. No captured response values or request payload examples are embedded in this document; schemas describe field roles, known types and currently known categorical values.
-  title: OCEA resident API - read-only reference
-  version: 0.1.0
-openapi: 3.1.0
-paths:
-  /api/v1/alerte/depassement/encours:
-    get:
-      operationId: getCurrentThresholdAlerts
-      responses:
-        '200': {$ref: '#/components/responses/ThresholdAlerts'}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read current threshold alerts
-      x-ocea-access-mode: read-only
-  /api/v1/alerte/depassement/history:
-    get:
-      operationId: getThresholdAlertHistory
-      responses:
-        '200': {$ref: '#/components/responses/ThresholdAlerts'}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read threshold alert history
-      x-ocea-access-mode: read-only
-  /api/v1/local/appareils:
-    post:
-      description: >-
-        The portal sends PDS identifiers and maps the returned device metadata. A supplied request and HTTP 200 list show the same lookup. The integration uses it too. This evidence indicates a query, not an equipment update, but does not establish invisible server effects.
-      operationId: getDevicesByPds
-      requestBody:
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/DevicesRequest'}
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/DeviceList'}
-          description: Devices associated with the requested points.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read devices associated with measurement points
-      x-ocea-access-mode: read-only
-  /api/v1/local/{localId}:
-    get:
-      operationId: getDwelling
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Dwelling'}
-          description: Dwelling information; complete schema is unknown.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read dwelling details and advertised fluids
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/alertes/encours:
-    get:
-      operationId: getCurrentDwellingAlerts
-      responses:
-        '200': {$ref: '#/components/responses/Alerts'}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read current dwelling alerts
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/alertes/terminees:
-    get:
-      operationId: getDwellingAlertHistory
-      responses:
-        '200': {$ref: '#/components/responses/Alerts'}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read completed dwelling alerts
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/appareils:
-    get:
-      operationId: getDwellingDevices
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/DeviceList'}
-          description: >-
-            Device fields consumed by the portal's shared PDS/device mapper. This response shape is inferred from portal usage; no direct dwelling-device exchange was supplied.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read devices for a dwelling
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/comfort/{fluide}:
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-      - {$ref: '#/components/parameters/fluide'}
-    post:
-      description: >-
-        The portal submits date filters and consumes interior measurements for a graph. Supported fluid and granularity values are not established by the supplied captures. No update or equipment control is evident from that use.
-      operationId: getComfortMeasurements
-      requestBody: {$ref: '#/components/requestBodies/ConsumptionQuery'}
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Comfort'}
-          description: Measurement response; only the portal's interior fields are known.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read comfort measurements
-      x-ocea-access-mode: read-only
-  /api/v1/local/{localId}/conso/{fluide}:
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-      - {$ref: '#/components/parameters/fluide'}
-    post:
-      description: >-
-        The portal submits a date range and granularity and graphs the returned dwelling consumption. Both Python clients also request this series. No exchange was supplied for this operation. Portal usage indicates a query, not a consumption update.
-      operationId: getDwellingConsumption
-      requestBody: {$ref: '#/components/requestBodies/ConsumptionQuery'}
-      responses:
-        '200': {$ref: '#/components/responses/ConsumptionSeries'}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read dwelling consumption for a fluid
-      x-ocea-access-mode: read-only
-  /api/v1/local/{localId}/dashboard/consos:
-    get:
-      operationId: getDashboardConsumption
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/DashboardConsumptionList'}
-          description: Dashboard consumption by fluid.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read dashboard consumption totals
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/dashboard/mesures:
-    get:
-      description: >-
-        The portal uses this separate monthly summary for comfort. Its mapping reads fluid, average, unit, and latest-reading-date fields; availability and complete response constraints are unknown.
-      operationId: getDashboardMeasurements
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                items:
-                  properties:
-                    dateDerniereReleve:
-                      description: >-
-                        The portal converts this value to a date when present; the raw date format is unknown.
-                    fluide:
-                      $ref: '#/components/schemas/Fluid'
-                      description: Fluid measured by this dashboard item.
-                    moyenne:
-                      description: >-
-                        The portal displays this value or a fallback when absent or null; the raw numeric representation is unknown.
-                    unite:
-                      description: The portal displays this value or an empty fallback.
-                  type: object
-                type: array
-          description: Dashboard measurements as used by the portal.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read dashboard measurements
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/maitriser/{fluideGroupe}:
-    get:
-      operationId: getConsumptionInsights
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  consoStart:
-                    description: Start date associated with the insight period; raw format is unknown.
-                  consos:
-                    description: >-
-                      The portal maps the entries as theoretical breakdown values; the complete response is unknown.
-                    items:
-                      properties:
-                        consoLabel:
-                          description: Portal display label for this theoretical breakdown category.
-                        value:
-                          description: Value assigned to this theoretical breakdown category; type and unit are unknown.
-                      type: object
-                    type: [array, 'null']
-                  unite:
-                    description: Unit associated with the insight values; raw value is not established.
-                  valuePerDay:
-                    description: Daily consumption value used by the insight view; type and unit are unknown.
-                  valuePerMonth:
-                    description: Monthly consumption value used by the insight view; type and unit are unknown.
-                type: object
-          description: Portal insights; breakdown categories are theoretical.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read consumption averages and estimated breakdown
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-      - {$ref: '#/components/parameters/fluideGroupe'}
-  /api/v1/local/{localId}/pds:
-    get:
-      operationId: getPds
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/PdsList'}
-          description: Measurement points.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read dwelling measurement points
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-  /api/v1/local/{localId}/pds/{pdsId}/conso:
-    parameters:
-      - {$ref: '#/components/parameters/localId'}
-      - {$ref: '#/components/parameters/pdsId'}
-    post:
-      description: >-
-        The portal submits a date range and granularity to render a graph. Supplied daily and monthly requests and HTTP 200 responses contain consumption readings. Both Python clients request this series. The evidence indicates a query, not an equipment update.
-      operationId: getPdsConsumption
-      requestBody: {$ref: '#/components/requestBodies/ConsumptionQuery'}
-      responses:
-        '200': {$ref: '#/components/responses/ConsumptionSeries'}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read consumption for a measurement point
-      x-ocea-access-mode: read-only
-  /api/v1/objectif:
-    get:
-      operationId: getGoal
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  eauChaude:
-                    description: Hot-water consumption goal; type and unit are not established.
-                  eauFroide:
-                    description: Cold-water consumption goal; type and unit are not established.
-                type: object
-          description: Goals; field types and presence are not established.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read consumption goals
-      x-ocea-access-mode: read-only
-  /api/v1/resident:
-    get:
-      operationId: getResident
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Resident'}
-          description: Resident information; the integration requires the identity fields below.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read the current resident and occupations
-      x-ocea-access-mode: read-only
-  /api/v1/resident/elecType:
-    get:
-      operationId: getElectricityProfile
-      responses:
-        '200':
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ElectricityProfile'}
-          description: Electricity profile code returned as the response value.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read the resident electricity profile
-      x-ocea-access-mode: read-only
-  /api/v1/resident/links:
-    get:
-      operationId: getResidentLinks
-      responses:
-        '200': {description: Links response; its complete schema is unknown.}
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read resident links
-      x-ocea-access-mode: read-only
-  /api/v1/site/{codeSite}:
-    get:
-      operationId: getSite
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  codeSite:
-                    description: Site identifier associated with this configuration.
-                    type: string
-                  type:
-                    description: >-
-                      Site categories known from the portal; extend the list when additional values are observed.
-                    enum: [Disabled, Conso, Documentaire]
-                    type: string
-                type: object
-          description: Site configuration; complete schema is unknown.
-        '204': {$ref: '#/components/responses/PortalNoContent'}
-      summary: Read site configuration
-      x-ocea-access-mode: read-only
-    parameters:
-      - {$ref: '#/components/parameters/codeSite'}
-security:
-  - bearerAuth: []
+        seuil:
+          description: Threshold value associated with the alert; unit and raw type are unknown.

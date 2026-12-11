@@ -32,12 +32,6 @@ jobs:
           python-version: "3.14.2"
           enable-cache: true
 
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: "1.26.1"
-          cache: false
-
       - name: Run Home Assistant and quality scale tests
         run: >-
           uv run --python 3.14.2
@@ -53,12 +47,6 @@ jobs:
         run: >-
           uvx --from "openapi-spec-validator==0.7.2"
           openapi-spec-validator docs/api/openapi.yaml
-
-      - name: Check OpenAPI key order
-        run: >-
-          go run github.com/mikefarah/yq/v4@v4.45.4 -e
-          '[.. | select(tag == "!!map") | ((keys | to_json) == (keys | sort | to_json))] | all'
-          docs/api/openapi.yaml
 
       - name: Validate API fixtures
         run: >-

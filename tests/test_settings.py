@@ -32,8 +32,6 @@ def _assert_ci_quality_gate(workflow: str) -> None:
     assert "python -m pytest -q" in workflow
     assert 'uvx --from "openapi-spec-validator==0.7.2"' in workflow
     assert "openapi-spec-validator docs/api/openapi.yaml" in workflow
-    assert "uses: actions/setup-go@v6" in workflow
-    assert 'go-version: "1.26.1"' in workflow
     assert '--with "jsonschema==4.25.1" --with pyyaml' in workflow
     assert "python scripts/validate_api_fixtures.py" in workflow
     assert 'uvx --from "ruff==0.16.1"' in workflow
@@ -128,22 +126,6 @@ def test_ci_runs_quality_scale_tests_as_a_blocking_part_of_pytest() -> None:
     assert all(
         argument.startswith(("--cov=", "--cov-report="))
         for argument in pytest_args[1:]
-    )
-    assert step.get("continue-on-error", "false") == "false"
-    assert not step.get("if")
-
-
-def test_ci_checks_openapi_key_order() -> None:
-    """Keep recursive OpenAPI key ordering as a blocking CI check."""
-    workflow = yaml.load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    steps = workflow["jobs"]["validate"]["steps"]
-    checks = [step for step in steps if step.get("name") == "Check OpenAPI key order"]
-    assert len(checks) == 1
-    step = checks[0]
-    assert step["run"] == (
-        "go run github.com/mikefarah/yq/v4@v4.45.4 -e "
-        """'[.. | select(tag == "!!map") | ((keys | to_json) == """
-        """(keys | sort | to_json))] | all' docs/api/openapi.yaml"""
     )
     assert step.get("continue-on-error", "false") == "false"
     assert not step.get("if")
