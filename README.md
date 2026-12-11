@@ -234,6 +234,8 @@ Home Assistant does not change existing Energy dashboard settings automatically.
 The previous water consumption entities are no longer provided; check dashboards
 and automations that referenced them. Their existing Recorder history is not
 deleted or migrated into the new statistics.
+After an update that changes a PDS statistic ID, reselect the new OCEA meter
+series in the Energy dashboard if that meter was previously selected.
 
 The integration progressively fetches daily dwelling water and CETC readings,
 starting at the later of the occupation start and the earliest valid installation

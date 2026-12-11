@@ -213,8 +213,10 @@ Current-month requests and historical timestamps use `Europe/Paris` as the
 integration's calendar convention, independent of Home Assistant's configured
 timezone. The actual timezone of OCEA's daily aggregation is not established.
 For a PDS, the identity key hashes the dwelling ID and PDS ID; for a dwelling,
-it hashes the dwelling ID alone. Each external statistic ID combines that key
-with the supported fluid's `fluid_key` and a `consumption` suffix. The IDs do
+it hashes the dwelling ID alone. Dwelling external statistic IDs combine that
+key with the supported fluid's `fluid_key` and a `consumption` suffix. PDS
+external statistic IDs combine the dwelling-and-PDS key with only the
+`consumption` suffix and are therefore independent of the fluid. The IDs do
 not depend on the config-entry ID, cache generation, history start date, device
 serial number or timezone. The private Store uses a hash of the dwelling ID in its storage key and indexes
 each series' progress and daily values by its full statistic ID. This keeps
