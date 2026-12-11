@@ -104,6 +104,9 @@ evidence before client changes. See [domain notes](domains/README.md).
 The supplied captures contain account data even where values look obfuscated.
 The [fixture manifest](fixtures/manifest.yaml) describes captured requests and
 responses, with selected entries reduced and sensitive values replaced.
+The OpenAPI document records categorical values known to date as enums; extend
+them when additional values are observed. It deliberately excludes
+account-specific scalar values and captured request/response payload examples.
 Placeholder dates, measurements, coefficients and flags are not observations
 of actual account values. The excerpts are independent and their placeholders
 do not establish relationships between fixtures. No comfort request or
@@ -128,10 +131,12 @@ invent a response to fill a gap.
    OpenAPI validator:
 
    ```sh
-   uv run --python 3.14.2 --with pytest --with pyyaml \
+   uv run --python 3.14.2 --with homeassistant==2026.7.3 --with pytest --with pyyaml \
+     --with "jsonschema==4.25.1" \
      python -m pytest --noconftest -q tests/test_api_reference.py
    uvx --from "openapi-spec-validator==0.7.2" \
      openapi-spec-validator docs/api/openapi.yaml
+   git diff -- docs/api/openapi.yaml
    uv run --python 3.14.2 --with "jsonschema==4.25.1" --with pyyaml \
      python scripts/validate_api_fixtures.py
    ```

@@ -28,7 +28,9 @@ operations:
     source: "Portal client: getAppareilsFromLocalId"
     evidence: [discovered]
     observations: []
-    note: Portal maps the returned dwelling devices for display; no exchange was supplied.
+    note: >-
+      Portal uses the shared device/PDS mapper; no dwelling-device exchange
+      was supplied.
   - id: getDwelling
     access: read_only
     method: GET
@@ -154,7 +156,7 @@ operations:
     source: "Portal client: getResidentElectype and profile display"
     evidence: [discovered]
     observations: []
-    note: Portal displays the resident electricity profile; response shape is unobserved.
+    note: Portal consumes a scalar electricity profile code; no exchange was supplied.
   - id: getResidentLinks
     access: read_only
     method: GET
