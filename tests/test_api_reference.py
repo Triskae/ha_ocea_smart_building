@@ -245,6 +245,14 @@ def test_openapi_documents_known_values_without_account_payloads(reference):
         "Electricite", "NonApplicable", "Temperature", "Hygrometrie", "Air",
         "Fioul", "Horaire", "DeltaP", "CO2", "Inconnu", None,
     }
+    electricity_profile = spec["paths"]["/api/v1/resident/elecType"]["get"][
+        "responses"
+    ]["200"]["content"]["application/json"]["schema"]
+    assert electricity_profile["$ref"] == "#/components/schemas/ElectricityProfile"
+    assert set(schemas["ElectricityProfile"]["enum"]) == {
+        "ChauffageChauffeEau", "ChauffageNoChauffeEau",
+        "NoChauffageChauffeEau", "NoChauffageNoChauffeEau", "NoResponse",
+    }
     assert set(schemas["ConsumptionUnit"]["enum"]) == {"m3", "kWh", None}
     assert set(schemas["ReadingType"]["enum"]) == {
         "NonApplicable", "Visuelle", "Radio", "Tele", None,
@@ -285,6 +293,7 @@ def test_openapi_documents_known_values_without_account_payloads(reference):
 
     allowed_enums = {
         ("components", "schemas", "Fluid"),
+        ("components", "schemas", "ElectricityProfile"),
         ("components", "schemas", "ConsumptionUnit"),
         ("components", "schemas", "ReadingType"),
         ("components", "schemas", "Dwelling", "properties", "fluidesRestitues",

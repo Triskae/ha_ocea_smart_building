@@ -92,7 +92,7 @@ do not establish the server's allowed combinations or boundaries.
 
 | Data | Known structure and outstanding questions |
 | --- | --- |
-| Electricity profile, resident links, dwelling devices | Read operations are declared, but their complete response shapes, types and optionality are not established in OpenAPI. |
+| Electricity profile, resident links, dwelling devices | The portal declares five electricity profile codes and consumes the response as a scalar, but no exchange was supplied. Resident-link and dwelling-device responses remain unobserved. |
 | Resident, dwelling and site | The portal maps consent objects and lists of occupations and advertised fluids; observations also show some address and notification fields. Complete nested structures, server nullability and required fields still need evidence. |
 | PDS and devices | The portal's shared mapper reads device `id`, `pdsId`, `numeroSerie`, `fc` and `datePose`; the supplied response confirms these fields for the PDS lookup, but not the dwelling lookup. Additional fields, server-requiredness and date formats remain uncertain. Portal reading types do not prove availability or server restrictions. |
 | Dashboard consumption | An excerpt has a decimal-comma string and `m3`; the client also parses numbers. Server representations, nulls, other fluids and units, rounding and aggregation remain incomplete. The excerpt's measurement is a replacement, not an actual reading. |

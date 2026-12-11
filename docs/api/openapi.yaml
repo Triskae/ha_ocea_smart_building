@@ -34,9 +34,10 @@ paths:
       summary: Read the resident electricity profile
       responses:
         '200':
-          description: >-
-            Profile response; its complete schema and possible values are
-            unknown.
+          description: Electricity profile code returned as the response value.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ElectricityProfile'}
         '204': {$ref: '#/components/responses/PortalNoContent'}
   /api/v1/resident/links:
     get:
@@ -416,6 +417,17 @@ components:
       description: >-
         Fluid identifiers declared by the portal. The declaration does not
         establish availability for every operation or account.
+    ElectricityProfile:
+      type: string
+      enum:
+        - ChauffageChauffeEau
+        - ChauffageNoChauffeEau
+        - NoChauffageChauffeEau
+        - NoChauffageNoChauffeEau
+        - NoResponse
+      description: >-
+        Electricity profile codes declared by the portal. Add values if
+        additional codes are observed.
     ConsumptionUnit:
       type: [string, 'null']
       enum: [m3, kWh, null]
