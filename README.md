@@ -10,9 +10,9 @@ Contributors can consult the independent [read-only API reference](docs/api/READ
 
 ## Features
 
-- Dated cold- and hot-water consumption statistics in m³ for each PDS
+- Dated cold- and warm-water consumption statistics in m³ for each PDS
   (point of measurement)
-- Separate dated cold- and hot-water consumption statistics in m³ per dwelling
+- Separate dated cold- and warm-water consumption statistics in m³ per dwelling
 - Dated **CETC heating** statistics in kWh per PDS and dwelling (`Cetc` in
   the OCEA API), based on the resident portal's fluid and unit mapping
 - Leak detection for each individual water meter
@@ -80,7 +80,7 @@ unavailable until its next successful update.
 
 ### Water meters
 
-The integration imports an external statistic for each cold- or hot-water PDS.
+The integration imports an external statistic for each cold- or warm-water PDS.
 Water consumption is not exposed as a sensor. Leak entities remain available
 per water meter.
 

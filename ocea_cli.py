@@ -530,7 +530,7 @@ def fluid_label(value: object) -> str:
     """Display known fluids without emitting arbitrary account data."""
     return {
         "EauFroide": "Cold water",
-        "EauChaude": "Hot water",
+        "EauChaude": "Warm water",
         "Cetc": "Heating (CETC)",
         "Cetf": "Cooling (CETF)",
         "Rfc": "Heating allocation (RFC)",

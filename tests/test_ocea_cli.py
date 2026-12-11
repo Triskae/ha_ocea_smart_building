@@ -227,7 +227,7 @@ def test_dwelling_failures_do_not_stop_other_sources(monkeypatch, capsys, caplog
     assert ocea_cli.main(cli_args(date(2026, 2, 1), date(2026, 2, 1))) == 1
     assert "Dwelling Cold water: HTTP 503" in caplog.text
     output = capsys.readouterr().out
-    assert "Dwelling: Hot water" in output
+    assert "Dwelling: Warm water" in output
     assert "PDS 1: Cold water" in output
     assert "private response" not in output + caplog.text
 

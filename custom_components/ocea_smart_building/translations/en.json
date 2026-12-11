@@ -114,7 +114,7 @@
         "name": "Cold water"
       },
       "eau_chaude": {
-        "name": "Hot water"
+        "name": "Warm water"
       },
       "fuite": {
         "name": "Estimated leak"
