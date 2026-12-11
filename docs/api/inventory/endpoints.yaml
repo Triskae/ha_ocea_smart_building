@@ -28,7 +28,9 @@ operations:
     source: "Portal client: getAppareilsFromLocalId"
     evidence: [discovered]
     observations: []
-    note: Portal maps the returned dwelling devices for display; no exchange was supplied.
+    note: >-
+      Portal uses the shared device/PDS mapper; no dwelling-device exchange
+      was supplied.
   - id: getDwelling
     access: read_only
     method: GET

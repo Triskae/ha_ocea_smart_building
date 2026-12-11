@@ -236,18 +236,101 @@ def test_other_inventory_classifications_are_rejected(reference, classification)
         validate_inventory(inventory, coverage, spec)
 
 
-def test_documented_values_remain_open(reference):
-    """Known fluid, unit and granularity examples are not closed lists."""
+def test_openapi_documents_known_values_without_account_payloads(reference):
+    """Keep known categories while excluding captured account-specific values."""
     _, _, spec = reference
     schemas = spec["components"]["schemas"]
-    cases = (
-        (schemas["Fluid"], {"EauFroide", "Temperature", "Hygrometrie"}),
-        (schemas["ConsumptionUnit"], {"m3", "kWh"}),
-        (schemas["ConsumptionQuery"]["properties"]["granularity"], {"Day", "Month", "Hour"}),
-    )
-    for schema, expected in cases:
-        assert expected <= set(schema["examples"])
-        assert not {"enum", "const", "pattern", "not", "oneOf", "anyOf", "allOf"} & schema.keys()
+    assert set(schemas["Fluid"]["enum"]) == {
+        "Rfc", "Cetc", "Cetf", "EauChaude", "EauFroide", "Radiateur", "Gaz",
+        "Electricite", "NonApplicable", "Temperature", "Hygrometrie", "Air",
+        "Fioul", "Horaire", "DeltaP", "CO2", "Inconnu", None,
+    }
+    assert set(schemas["ConsumptionUnit"]["enum"]) == {"m3", "kWh", None}
+    assert set(schemas["ReadingType"]["enum"]) == {
+        "NonApplicable", "Visuelle", "Radio", "Tele", None,
+    }
+    assert schemas["ConsumptionQuery"]["properties"]["granularity"]["enum"] == [
+        "Day", "Month", "Hour",
+    ]
+    distribution = schemas["Dwelling"]["properties"]["fluidesRestitues"]["items"][
+        "properties"
+    ]["typeDistribution"]
+    assert set(distribution["enum"]) == {
+        "NonApplicable", "CompteurDivisionnaire", "CompteGeneral",
+        "SousCompteurGeneral", "Sectorisation", None,
+    }
+    assert schemas["Alert"]["properties"]["niveau"]["enum"] == [
+        "Zero", "Un", "Deux", "Trois", "NonDetermine",
+    ]
+    assert set(schemas["Alert"]["properties"]["typeAlerte"]["enum"]) == {
+        "Fuite", "Declipsage", "Depassement", "Residuel", "Autre",
+    }
+    assert set(schemas["ConsumptionItem"]["properties"]["type"]["enum"]) == {
+        "ConsommationResponse", "ConsommationEauResponse",
+        "ConsommationRfcResponse", None,
+    }
+    site_type = spec["paths"]["/api/v1/site/{codeSite}"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]["properties"]["type"]
+    assert set(site_type["enum"]) == {"Disabled", "Conso", "Documentaire"}
+    assert spec["components"]["parameters"]["fluideGroupe"]["schema"]["enum"] == [
+        "Eau", "Chauffage", "Thermique", "Electricite", "Gaz", "Temperature",
+        "Hygrometrie",
+    ]
+    assert set(
+        schemas["Resident"]["properties"]["occupations"]["items"]["properties"][
+            "typeOccupation"
+        ]["enum"]
+    ) == {"Proprietaire", "Occupant", None}
+
+    allowed_enums = {
+        ("components", "schemas", "Fluid"),
+        ("components", "schemas", "ConsumptionUnit"),
+        ("components", "schemas", "ReadingType"),
+        ("components", "schemas", "Dwelling", "properties", "fluidesRestitues",
+         "items", "properties", "typeDistribution"),
+        ("components", "schemas", "ConsumptionQuery", "properties", "granularity"),
+        ("components", "schemas", "ConsumptionItem", "properties", "type"),
+        ("components", "schemas", "Alert", "properties", "niveau"),
+        ("components", "schemas", "Alert", "properties", "typeAlerte"),
+        ("paths", "/api/v1/site/{codeSite}", "get", "responses", "200", "content",
+         "application/json", "schema", "properties", "type"),
+        ("components", "parameters", "fluideGroupe", "schema"),
+        ("components", "schemas", "Resident", "properties", "occupations", "items",
+         "properties", "typeOccupation"),
+    }
+    found_enums = set()
+
+    def assert_no_payload_examples(value, path=()):
+        if isinstance(value, dict):
+            assert not {"example", "examples", "default"} & value.keys()
+            if "enum" in value:
+                found_enums.add(path)
+            for key, child in value.items():
+                assert_no_payload_examples(child, (*path, key))
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                assert_no_payload_examples(child, (*path, index))
+
+    assert_no_payload_examples(spec)
+    assert found_enums == allowed_enums
+
+
+def test_device_lookup_responses_use_shared_device_schema(reference):
+    """Document fields the portal reads from both device lookup operations."""
+    _, _, spec = reference
+    expected_ref = "#/components/schemas/DeviceList"
+    for path, method in (
+        ("/api/v1/local/{localId}/appareils", "get"),
+        ("/api/v1/local/appareils", "post"),
+    ):
+        response = spec["paths"][path][method]["responses"]["200"]
+        actual_ref = response["content"]["application/json"]["schema"]["$ref"]
+        assert actual_ref == expected_ref
+
+    assert set(spec["components"]["schemas"]["Device"]["properties"]) == {
+        "id", "pdsId", "numeroSerie", "fc", "datePose",
+    }
 
 
 def test_partial_response_types_preserve_client_variants(reference):
