@@ -312,6 +312,10 @@ page can help identify connection or meter-reading failures.
 If history synchronization encounters an unexpected error, it logs the error
 and retries automatically; historical statistics may be delayed.
 
+You can download diagnostics from the integration menu in Settings → Devices &
+Services. They omit credentials and dwelling or meter identifiers, but include
+consumption data; review the file before sharing it.
+
 Debug logging can also be enabled:
 
 ```yaml
