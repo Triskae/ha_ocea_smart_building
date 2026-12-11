@@ -389,7 +389,7 @@ def test_required_identifiers_are_rejected(value: object) -> None:
     resident = OCEAResident.from_api({
         "resident": {"id": "resident"}, "occupations": [{"logementId": value}]
     })
-    assert not resident.dwellings
+    assert resident.dwellings == ()
     with pytest.raises(OCEAApiError):
         OCEADwellingDetails.from_api({"local": {"id": value, "adresse": {}}})
     with pytest.raises(OCEAApiError):
@@ -403,9 +403,10 @@ def test_required_identifiers_are_rejected(value: object) -> None:
 def test_absent_required_identifiers_and_direct_entity_models_fail() -> None:
     with pytest.raises(OCEAResidentIdentityError):
         OCEAResident.from_api({})
-    assert not OCEAResident.from_api(
+    resident = OCEAResident.from_api(
         {"resident": {"id": "resident"}, "occupations": [{}]}
-    ).dwellings
+    )
+    assert resident.dwellings == ()
     with pytest.raises(OCEAApiError):
         OCEADwellingDetails.from_api({"local": {"adresse": {}}})
     with pytest.raises(OCEAApiError):
@@ -616,12 +617,24 @@ def test_unused_meter_metadata_is_ignored() -> None:
     assert meter == OCEAMeter(pds=OCEAPds(id="ID-796", fluid="EauFroide"))
 
 
-def test_invalid_occupations_do_not_hide_valid_dwellings() -> None:
+def test_partial_invalid_occupations_are_rejected_individually(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     resident = OCEAResident.from_api({
         "resident": {"id": "resident"},
-        "occupations": [None, {"logementId": ""}, {"logementId": "local"}],
+        "occupations": [
+            None,
+            {"logementId": ""},
+            {"logementId": None},
+            {
+                "logementId": "local",
+                "dateDebut": "2024-01-01T00:00:00Z",
+                "dateFin": None,
+            },
+        ],
     })
     assert [dwelling.id for dwelling in resident.dwellings] == ["local"]
+    assert "Ignoring invalid OCEA occupation" in caplog.text
 
 
 @pytest.mark.parametrize(
