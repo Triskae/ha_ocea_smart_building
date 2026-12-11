@@ -240,10 +240,14 @@ The history manager owns its background task, separate from the five-hour data
 coordinator. Entry setup starts the manager and registers `async_stop()` for
 entry unload; `async_stop()` cancels and awaits its worker. The worker uses Home
 Assistant's background-task API, which also cancels it during Home Assistant
-shutdown. It backfills in inclusive periods of up to 90 days, reducing the
-persisted per-series range after an HTTP 413 response. Concurrent history requests are capped at three per manager, while the shared
-API client also limits concurrent API requests across all dwellings. API and
-network errors during history
+shutdown. It backfills inclusive periods through the end of each calendar year,
+bounded by the last completed day. After an HTTP 413 response, it reduces and
+persists the per-series technical range limit without changing the calendar-year
+boundary; successful ranges advance the cursor to the following day. The legacy
+stored `chunk_days` value of 90 is treated as uncapped, even if it originally
+resulted from an HTTP 413 response. Concurrent history
+requests are capped at three per manager, while the shared API client also
+limits concurrent API requests across all dwellings. API and network errors during history
 requests leave the series cursor in place and use a persisted exponential retry
 delay. Authentication failures and failures during resident or fluid discovery
 use a global exponential retry delay held in memory. A failed series does not
@@ -255,19 +259,18 @@ concurrent series to finish. It retries synchronization after at least 60
 seconds, respecting longer scheduled delays. An unexpected scheduling error
 also results in a 60-second delay. During entry unload, `async_stop()` awaits
 worker cancellation before the session is detached.
-
 The manager requests history only through the last completed day in its
 `Europe/Paris` calendar.
 Once a series catches up, it checks a three-day overlap daily and revisits older
-periods weekly to find late corrections. When OCEA returns a changed daily
-value, the manager recalculates and republishes cumulative sums from the first
-changed day onward. A missing date is not synthesized as zero or interpreted as
-a deletion. The API's maximum supported period remains an empirical limit; 90
-days is the initial request target, not a guarantee about OCEA's server.
-Requests currently encode each inclusive integration-side period with a midnight
-UTC start and a `23:59:59.999Z` end. The observed portal uses midnight UTC for
-both bounds, but the server's end-boundary semantics and data consolidation
-cannot be established from the available offline examples.
+periods weekly using the same annual boundaries to find late corrections. When
+OCEA returns a changed daily value, the manager recalculates and republishes
+cumulative sums from the first changed day onward. A missing date is not
+synthesized as zero or interpreted as a deletion. The API's maximum supported
+period remains an empirical limit. Requests currently encode each inclusive
+integration-side period with a midnight UTC start and a `23:59:59.999Z` end.
+The observed portal uses midnight UTC for both bounds, but the server's
+end-boundary semantics and data consolidation cannot be established from the
+available offline examples.
 
 The portal maps `Cetc` to kWh and sums consumption values for equivalences.
 The integration treats daily values from both dwelling and PDS endpoints as
