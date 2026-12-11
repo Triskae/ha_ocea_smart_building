@@ -520,8 +520,7 @@ class OCEAResident:
                 occupation = cast(dict[str, object], raw)
                 local_id = _required_identifier(occupation, "logementId", "dwelling identifier")
             except OCEADataError:
-                _LOGGER.warning("Ignoring an invalid OCEA occupation")
-                continue
+                raise OCEADataError("Invalid occupation response") from None
             dwellings.setdefault(local_id, []).append(OCEAOccupation.from_api(occupation))
         return cls(
             name=name,

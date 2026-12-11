@@ -21,6 +21,7 @@ from custom_components.ocea_smart_building.ocea import (
     OCEAResident,
 )
 from custom_components.ocea_smart_building.ocea.const import MAX_CONCURRENT_API_REQUESTS
+from custom_components.ocea_smart_building.ocea.exceptions import OCEADataError
 
 pytestmark = pytest.mark.usefixtures("local_http_only")
 
@@ -518,7 +519,9 @@ async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch)
     assert [dwelling.id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
 
 
-async def test_get_resident_isolates_invalid_occupation(aiohttp_server, monkeypatch):
+async def test_get_resident_rejects_partial_invalid_occupations(
+    aiohttp_server, monkeypatch
+):
     state = {"api_response": {
         "resident": {"id": "resident-id"},
         "occupations": [{"logementId": None}, {"logementId": "synthetic-dwelling"}],
@@ -527,8 +530,8 @@ async def test_get_resident_isolates_invalid_occupation(aiohttp_server, monkeypa
     async with aiohttp.ClientSession() as session:
         client = _client(session)
         client._auth._access_token = "token-placeholder"
-        resident = await client.get_resident()
-    assert [dwelling.id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
+        with pytest.raises(OCEADataError, match="Invalid occupation response"):
+            await client.get_resident()
 
 
 async def test_refresh_updates_rotated_refresh_token(aiohttp_server, monkeypatch):
