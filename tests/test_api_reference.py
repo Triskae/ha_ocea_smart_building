@@ -157,6 +157,28 @@ def test_reference_is_consistent(reference):
     validate_inventory(*reference)
 
 
+def test_every_openapi_property_has_a_description(reference):
+    """Every documented response and request field explains its purpose."""
+    _, _, spec = reference
+
+    def walk(value, path="$"):
+        if isinstance(value, dict):
+            for name, prop in value.get("properties", {}).items():
+                assert isinstance(prop, dict)
+                assert isinstance(prop.get("description"), str) and prop["description"].strip(), (
+                    f"Missing description for {path}/properties/{name}"
+                )
+            for key, child in value.items():
+                walk(child, f"{path}/{key}")
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                walk(child, f"{path}/{index}")
+
+    walk(spec)
+    for name, parameter in spec["components"]["parameters"].items():
+        assert parameter.get("description"), f"Missing description for parameter {name}"
+
+
 @pytest.mark.parametrize("direction", ["request", "response"])
 def test_observation_can_be_one_direction_without_a_fixture(reference, direction):
     """An observation need not cover both directions or have a fixture."""
