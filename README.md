@@ -10,9 +10,9 @@ Contributors can consult the independent [read-only API reference](docs/api/READ
 
 ## Features
 
-- Dated cold- and hot-water consumption statistics in m³ for each PDS
+- Dated cold- and warm-water consumption statistics in m³ for each PDS
   (point of measurement)
-- Separate dated cold- and hot-water consumption statistics in m³ per dwelling
+- Separate dated cold- and warm-water consumption statistics in m³ per dwelling
 - Dated **CETC heating** statistics in kWh per PDS and dwelling (`Cetc` in
   the OCEA API), based on the resident portal's fluid and unit mapping
 - Leak detection for each individual water meter
@@ -80,7 +80,7 @@ unavailable until its next successful update.
 
 ### Water meters
 
-The integration imports an external statistic for each cold- or hot-water PDS.
+The integration imports an external statistic for each cold- or warm-water PDS.
 Water consumption is not exposed as a sensor. Leak entities remain available
 per water meter.
 
@@ -248,13 +248,16 @@ and that PDS's selected meter installation date. A unique current occupation is
 required; missing or ambiguous start dates prevent backfill.
 
 The history manager runs separately from the five-hour current-data coordinator.
-It backfills completed days in periods of up to 90 days per series, reducing the
-period if the server responds with HTTP 413. Once caught up, it checks the last
-three completed days daily and revisits older periods weekly. A correction is
+It backfills completed days in inclusive periods ending at the end of each
+calendar year, bounded by the last completed day. If the server responds with
+HTTP 413, it reduces the requested range and persists that technical limit for
+the series; subsequent requests continue from the day after the last successful
+period. Once caught up, it checks the last three completed days daily and
+revisits older periods weekly using the same annual boundaries. A correction is
 applied when its period is rechecked; the time for a full pass depends on the
-amount of history. Missing readings are not estimated, and an omitted date is not
-treated as zero or as a deletion. Earlier readings from a replaced meter may not
-be requested from OCEA, but already imported readings are retained.
+amount of history. Missing readings are not estimated, and an omitted date is
+not treated as zero or as a deletion. Earlier readings from a replaced meter
+may not be requested from OCEA, but already imported readings are retained.
 
 The integration uses `Europe/Paris` as its calendar convention; OCEA's actual
 aggregation timezone is not established. Daily values are assigned to the last
