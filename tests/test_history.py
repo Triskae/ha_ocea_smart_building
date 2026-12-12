@@ -881,21 +881,31 @@ def test_history_identity_uses_only_dwelling_and_pds_and_fluid_in_statistic_id()
 
 def test_statistic_names_put_serial_after_local_id() -> None:
     """Name dwelling and PDS statistics with readable fluid labels."""
-    assert _dwelling_metadata("local", "EauFroide")["name"] == (
+    assert _dwelling_metadata(
+        "local", "EauFroide", _dwelling_statistic_id("local", "EauFroide")
+    )["name"] == (
         "OCEA - local - Cold water consumption"
     )
     cold_meter = _meter(fluid="EauFroide")
-    assert _meter_metadata("local", cold_meter)["name"] == (
+    assert _meter_metadata(
+        "local", cold_meter, _meter_statistic_id("local", cold_meter)
+    )["name"] == (
         f"OCEA - local - {cold_meter.serial_number} - Cold water consumption"
     )
-    assert _dwelling_metadata("local", "EauChaude")["name"] == (
+    assert _dwelling_metadata(
+        "local", "EauChaude", _dwelling_statistic_id("local", "EauChaude")
+    )["name"] == (
         "OCEA - local - Warm water consumption"
     )
     meter = _meter(fluid="EauChaude")
-    assert _meter_metadata("local", meter)["name"] == (
+    assert _meter_metadata(
+        "local", meter, _meter_statistic_id("local", meter)
+    )["name"] == (
         f"OCEA - local - {meter.serial_number} - Warm water consumption"
     )
-    assert meter.serial_number not in _dwelling_metadata("local", "EauChaude")["name"]
+    assert meter.serial_number not in _dwelling_metadata(
+        "local", "EauChaude", _dwelling_statistic_id("local", "EauChaude")
+    )["name"]
 
 
 @pytest.mark.usefixtures("real_recorder")
@@ -1137,6 +1147,7 @@ async def test_meter_installation_correction_removes_earlier_cached_days(
             date(2024, 1, 19),
             datetime(2024, 1, 20, tzinfo=UTC),
             OCEAMeterReading(meter, None, None),
+            _meter_statistic_id("local", meter),
         )
 
     history = manager._histories[key]
@@ -1889,6 +1900,7 @@ async def test_partial_old_history_does_not_advance_recheck_cursor(
         await manager._async_sync_series(
             "EauFroide", (occupation,), date(2024, 3, 11), now,
             OCEAMeterReading(meter, None, None),
+            _meter_statistic_id("local", meter),
         )
     history = manager._histories[key]
     assert history.days == {date(2024, 1, 3): Decimal("0.2")}
@@ -3102,6 +3114,7 @@ async def test_multi_occupation_reconciles_cached_vacation_days(
             date(2024, 10, 1),
             datetime(2024, 10, 2, tzinfo=UTC),
             None,
+            _dwelling_statistic_id("local", "EauFroide"),
         )
 
     history = manager._histories[key]
