@@ -693,18 +693,21 @@ async def test_dwelling_fluids_have_independent_installation_bounds(
     assert synchronizer._histories[_meter_statistic_id("local", cold)].cursor == date(2024, 2, 1)
 
 
-def test_history_identity_uses_only_dwelling_and_pds_and_fluid_in_statistic_id() -> None:
-    """Keep keys fluid-independent and statistic IDs distinct per fluid and level."""
+def test_history_and_statistic_ids_are_stable_per_pds() -> None:
+    """Keep PDS IDs fluid-independent and dwelling IDs fluid-specific."""
     meter = _meter()
     key = sha256(b"local\0pds-1").hexdigest()
     assert _history_id("local", meter) == key
     assert _history_id("local", _meter(fluid="EauChaude")) == key
     assert _history_id("other", meter) != key
     assert _history_id("local", _meter(pds_id="pds-2")) != key
-    assert _meter_statistic_id("local", meter) == f"{DOMAIN}:{key}_water_consumption"
+    individual_id = f"{DOMAIN}:{key}_consumption"
+    assert _meter_statistic_id("local", meter) == individual_id
     assert _meter_statistic_id("local", _meter("2025-01-01", pds_id="pds-1")) == (
         _meter_statistic_id("local", meter)
     )
+    assert _meter_statistic_id("other", meter) != individual_id
+    assert _meter_statistic_id("local", _meter(pds_id="pds-2")) != individual_id
     dwelling_key = sha256(b"local").hexdigest()
     assert _dwelling_history_id("local") == dwelling_key
     assert _dwelling_history_id("other") != dwelling_key
@@ -714,18 +717,14 @@ def test_history_identity_uses_only_dwelling_and_pds_and_fluid_in_statistic_id()
     assert _dwelling_statistic_id("local", "EauChaude") == (
         f"{DOMAIN}:{dwelling_key}_warm_water_consumption"
     )
-    assert _meter_statistic_id("local", _meter(fluid="EauChaude")) == (
-        f"{DOMAIN}:{key}_warm_water_consumption"
-    )
-    ids = {
-        factory(fluid)
+    assert _meter_statistic_id("local", _meter(fluid="EauChaude")) == individual_id
+    assert _meter_statistic_id("local", _meter(fluid=CETC_FLUID)) == individual_id
+    dwelling_ids = {
+        _dwelling_statistic_id("local", fluid)
         for fluid in ("EauFroide", "EauChaude", CETC_FLUID)
-        for factory in (
-            lambda f: _dwelling_statistic_id("local", f),
-            lambda f: _meter_statistic_id("local", _meter(fluid=f)),
-        )
     }
-    assert len(ids) == 6
+    assert len(dwelling_ids) == 3
+    assert individual_id not in dwelling_ids
 
 
 def test_statistic_names_put_serial_after_local_id() -> None:
@@ -1623,9 +1622,13 @@ async def test_partial_history_response_does_not_advance_cursor(hass: HomeAssist
     assert history.next_request == datetime(2024, 3, 12, 0, 1, tzinfo=UTC)
     saved = await manager.store.async_load()
     assert saved is not None
-    assert saved["meters"][_meter_statistic_id("local", meter)]["days"] == {
+    statistic_id = _meter_statistic_id("local", meter)
+    assert set(saved["meters"]) == {statistic_id}
+    assert set(manager._histories) == {statistic_id}
+    assert saved["meters"][statistic_id]["days"] == {
         "2024-01-03": "0.2"
     }
+    assert add.call_args.args[1]["statistic_id"] == statistic_id
     add.assert_called_once()
 
 
@@ -2004,12 +2007,11 @@ def test_current_readings_reject_invalid_decimal(value: Decimal) -> None:
 
 @pytest.mark.usefixtures("real_recorder")
 @pytest.mark.parametrize(
-    ("fluid", "unit", "prefix", "display_label", "unit_class", "ha_unit"),
+    ("fluid", "unit", "display_label", "unit_class", "ha_unit"),
     [
         (
             "EauFroide",
             "m3",
-            "water",
             "Cold water",
             "volume",
             UnitOfVolume.CUBIC_METERS,
@@ -2017,7 +2019,6 @@ def test_current_readings_reject_invalid_decimal(value: Decimal) -> None:
         (
             "EauChaude",
             "m3",
-            "warm_water",
             "Warm water",
             "volume",
             UnitOfVolume.CUBIC_METERS,
@@ -2025,7 +2026,6 @@ def test_current_readings_reject_invalid_decimal(value: Decimal) -> None:
         (
             CETC_FLUID,
             "kWh",
-            "heating_energy",
             "Heating energy",
             "energy",
             UnitOfEnergy.KILO_WATT_HOUR,
@@ -2036,7 +2036,6 @@ async def test_backfill_restart_and_correction_update_external_statistics(
     hass: HomeAssistant,
     fluid: str,
     unit: str,
-    prefix: str,
     display_label: str,
     unit_class: str,
     ha_unit: str,
@@ -2097,9 +2096,9 @@ async def test_backfill_restart_and_correction_update_external_statistics(
     assert calls[1].args[2]["debut"].startswith("2024-02-28")
     assert calls[1].args[2]["fin"].startswith("2024-03-01")
     assert synchronizer._generation is not None
-    statistic_id = f"{DOMAIN}:{_history_id('local', meter)}_{prefix}_consumption"
+    statistic_id = _meter_statistic_id("local", meter)
     assert synchronizer._histories is not None
-    assert synchronizer._histories[_meter_statistic_id("local", meter)].cursor == date(2024, 3, 2)
+    assert synchronizer._histories[statistic_id].cursor == date(2024, 3, 2)
     metadata = await get_instance(hass).async_add_executor_job(
         partial(get_metadata, hass, statistic_ids={statistic_id})
     )
@@ -2354,10 +2353,10 @@ async def test_invalid_cetc_data_does_not_advance_history(
     assert [row["sum"] for row in add.call_args.args[2]] == [0, 2]
 
 
-async def test_meter_type_change_keeps_water_and_energy_histories_separate(
+async def test_distinct_pds_keep_water_and_energy_histories_separate(
     hass: HomeAssistant,
 ) -> None:
-    """The same PDS identifier cannot reuse water history as energy."""
+    """Keep distinct PDS histories separate across measurement types."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
@@ -2376,8 +2375,13 @@ async def test_meter_type_change_keeps_water_and_energy_histories_separate(
         ),
         patch("custom_components.ocea_smart_building.history.async_add_external_statistics") as add,
     ):
-        for fluid, unit, value in (("EauFroide", "m3", 3), (CETC_FLUID, "kWh", 5)):
-            meter = _meter("2024-03-01", fluid)
+        meter_ids: set[str] = set()
+        for fluid, unit, value, pds_id in (
+            ("EauFroide", "m3", 3, "water-pds"),
+            (CETC_FLUID, "kWh", 5, "energy-pds"),
+        ):
+            meter = _meter("2024-03-01", fluid, pds_id)
+            meter_ids.add(_meter_statistic_id("local", meter))
             coordinator.async_set_updated_data(OCEAData(
                 totals={},
                 meters={meter.identifier: _build_meter_data(meter, {
@@ -2388,6 +2392,7 @@ async def test_meter_type_change_keeps_water_and_energy_histories_separate(
             await synchronizer._async_sync()
     assert synchronizer._histories is not None
     assert len(synchronizer._histories) == 2
+    assert len(meter_ids) == 2
     assert [call.args[1]["unit_class"] for call in add.call_args_list] == ["volume", "energy"]
     assert [[row["sum"] for row in call.args[2]] for call in add.call_args_list] == [
         [0, 3], [0, 5]
