@@ -8,6 +8,38 @@ the integration installable with HACS and compatible with the Home Assistant
 version targeted by the project. Preserve the existing Azure AD B2C
 authentication behavior unless a change is explicitly required and tested.
 
+## Persisted data compatibility
+
+- The latest published release, identified by its Git tag, is the compatibility
+  baseline for persisted data and caches.
+- Commits on `main` after that tag are not a published compatibility baseline.
+- Add a migration when data produced by the latest published release is
+  incompatible with the new code.
+- Do not add migrations for intermediate states that existed only in unpublished
+  commits.
+- Before deciding a migration is needed, inspect the actual persisted data and
+  cache formats produced by the latest published release.
+
+## External data and domain invariants
+
+- Treat data received from OCEA or any other external source as untrusted.
+  Receiving models should represent fields that may be absent or null as
+  optional, such as `str | None`.
+- Before constructing a domain object, validate every identifier, code, and
+  serial number needed to identify or operate that object. If a field is needed
+  anywhere in the integration, guarantee it at construction and model it as
+  non-optional, such as `str`. Keep fields that are genuinely optional and
+  unnecessary for operation optional.
+- A constructed domain object is valid with respect to its invariants. Downstream
+  code should be able to use its required identifiers without repeating null
+  checks.
+- Reject an invalid object individually, emit an explicit warning explaining
+  why it was ignored, and continue processing other valid, independent objects.
+  Invalid data should not fail an entire response or the integration unless an
+  indispensable dependency makes further processing impossible.
+- Apply these rules consistently to all affected domain objects, not only where
+  a field is first used.
+
 ## Communication and authorization
 
 - Work step by step and communicate with the user in French.
