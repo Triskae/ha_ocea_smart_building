@@ -3,10 +3,11 @@
 This independent, incomplete reference describes the resident API using the
 portal's client-side code delivered to the browser, observations of data
 available to an authenticated resident account, and this integration. Account
-data is accessible only within that account's permissions. It is not an
-official OCEA contract, an SDK, a guarantee of availability or an invitation
-to access data without authorization. Read the [read-only policy](READ_ONLY_POLICY.md)
-before using or extending it.
+data is accessible only within that account's permissions. It is not a
+complete service contract or an SDK, and is not an official OCEA contract.
+It is not a guarantee of availability or an
+invitation to access data without authorization. Read the
+[read-only policy](READ_ONLY_POLICY.md) before using or extending it.
 The inventory is limited to operations relevant to the integration's scope;
 it is not an exhaustive list of portal operations.
 
@@ -80,8 +81,8 @@ complete server contract. No query parameters are known for supported calls.
 The inventory contains **19** in-scope resident-API operations classified
 read-only. **19** are discovered; **7** have an observed request, **7** an
 observed response, and **7** have narrowly verified consultation behavior.
-The integration's Python client implements **7** of the 19
-read-only operations, leaving **12** not implemented at operation level.
+The integration's Python client implements **7** of the 19 read-only
+operations, leaving **12** not implemented at operation level.
 Implementation does not imply full field or fluid coverage. The separate
 maintenance service observed in the capture is not counted as a resident API
 operation.
@@ -104,6 +105,11 @@ evidence before client changes. See [domain notes](domains/README.md).
 The supplied captures contain account data even where values look obfuscated.
 The [fixture manifest](fixtures/manifest.yaml) describes captured requests and
 responses, with selected entries reduced and sensitive values replaced.
+The OpenAPI document records categorical values known to date as enums. These
+lists describe declared or observed values and do not establish the complete
+set accepted or returned by the server; extend them when additional values are
+observed. It deliberately excludes
+account-specific scalar values and captured request/response payload examples.
 Placeholder dates, measurements, coefficients and flags are not observations
 of actual account values. The excerpts are independent and their placeholders
 do not establish relationships between fixtures. No comfort request or
@@ -128,7 +134,8 @@ invent a response to fill a gap.
    OpenAPI validator:
 
    ```sh
-   uv run --python 3.14.2 --with pytest --with pyyaml \
+   uv run --python 3.14.2 --with homeassistant==2026.7.3 --with pytest --with pyyaml \
+     --with "jsonschema==4.25.1" \
      python -m pytest --noconftest -q tests/test_api_reference.py
    uvx --from "openapi-spec-validator==0.7.2" \
      openapi-spec-validator docs/api/openapi.yaml

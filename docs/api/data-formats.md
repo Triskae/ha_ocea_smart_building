@@ -1,107 +1,123 @@
 # Incomplete data formats
 
-The [OpenAPI document](openapi.yaml) records fields and values supported by
-the portal's browser-delivered code, the integration and the supplied
-observations. It is not a complete server contract. Examples are not closed
-enumerations: a portal declaration does not prove that a value is accepted by
-every operation, returned to every account, or exhaustive. A replacement value
-in a fixture is not an observation of the original value.
+The [OpenAPI document](openapi.yaml) is a read-only reference for consultation
+operations. Field meanings are informed by supplied API observations and the
+client code that uses those fields. Observations establish only the values and
+structures they contain; client code establishes how fields are interpreted,
+not the complete format of every server response. The reference is not a
+complete server contract.
 
-## Types supported by the integration
+Evidence and limitations belong in this document. OpenAPI field descriptions
+state what a value means; they do not qualify its source or imply that a
+response has been observed when it has not.
 
-The schemas describe partial client-side expectations, not an exhaustive
-guarantee about server responses. unrequired properties remain optional; accepting `null`
-in a schema records a supported or tolerated form, not proof it is always sent.
-The integration requires nonempty string PDS identifiers and device
-`pdsId` values. For supported PDS and matched devices, other metadata may
-accept strings or null, and coefficients accept numbers or null. The consumption-item
-`consentement` is boolean or null; resident and dwelling `consentement` are
-separate objects in portal use.
+Enum values are not closed enumerations: they list values declared in the
+specification, but do not establish an exhaustive set of server responses or
+that every value is accepted by every operation or returned for every account.
 
-The resident endpoint supplies dwelling references via occupations, not
-complete dwelling records. The separate dwelling response must contain its
-matching identifier and a non-null address object; address components may
-be absent, but must be strings when present.
+## Identifiers and models
 
-The integration merges both responses into an `OCEADwelling` model whose `id`
-is the OCEA `local_id`, holding the address, occupations and optional building,
-floor and door designations. These designations may be absent and must be
-strings when present; the observation contains strings. Names include the available designations with
-localized labels and a translated fallback when the address yields no text.
+- A PDS identifier and a device `pdsId` identify a measurement point and must
+  remain distinct from the PDS code. They are nonempty strings; `pdsId` is
+  required to associate a device with its point of service.
+  `UUID v4 observed` applies to some captured fields, but
+  `Observed PDS identifiers are 40-character hexadecimal strings` is only a
+  measurement-point format observation, not a universal contract.
+- A PDS code, if present, is optional string metadata. It must not replace the
+  PDS identifier.
+- Device `id`, `pdsId` and `numeroSerie` have distinct meanings: physical
+  device identifier, associated measurement-point identifier and physical
+  serial number. They are equipment metadata, not Home Assistant entity
+  identity. The raw device response has not established that all three fields
+  are always present; the integration currently uses `pdsId` and accepts a
+  missing serial number.
+- `resident.id` identifies the resident account. A nonempty opaque string is
+  valid; stability across email changes is not guaranteed by the supplied
+  observations.
+- `occupations[].logementId` and `local.id` identify the dwelling. The dwelling
+  identifier must be nonempty and match the requested dwelling.
+- `OCEADwelling.id` is the OCEA `local_id`. It is separate from Home Assistant
+  entry, subentry and entity identifiers. Private history keys are hashes of
+  dwelling identifiers.
 
-## Identifiers
+The resident response provides dwelling references; the dwelling response
+provides the matching dwelling and address. The integration combines those
+responses into a dwelling model with address, occupations and optional building,
+floor and door designations.
 
-| API location | Meaning | Evidence and integration use |
-| --- | --- | --- |
-| `resident.id` | Resident account | UUID v4 observed, but any nonempty string is accepted for the account ConfigEntry unique ID. Stability across email changes is an operational assumption, not proven by a capture. |
-| `occupations[].residentId` | Resident associated with an occupation | UUID v4 convention reported; not used by the integration. |
-| `occupations[].logementId`, `local.id`, `{localId}` | Dwelling | Nonempty strings required; `local.id` must match the request and its address must be present. `logementId` is used for subentries, API calls and private-cache keys. |
-| PDS `id`, device `pdsId`, request `pdsIds[]`, `{pdsId}` | Measurement point | Required nonempty strings, distinct from the PDS code. Used to match devices, fetch readings, and form existing entity and device unique IDs. |
-| PDS `code` | Measurement-point code | UUID v4 confirmed in the observation; a universal v4 contract is not established. Optional, but a nonempty string when present. Retained as metadata, not used in place of PDS `id`. |
-| Device `id` | Equipment | UUID v4 observed; optional, but a nonempty string when present. Retained as meter metadata, not used as a PDS or Home Assistant device ID. |
-| Device `numeroSerie` | Equipment serial number | String, not an OCEA resource ID; used for display, not entity identity. |
-| `{codeSite}` | Site code | String; format and relationship to other IDs are not established. Not used by the integration. |
-| Resident response `codeClient` | Client code | Type and semantics not established; not used by the integration. |
+## Types and nullability
 
-Observed examples and the reported convention do not establish an exhaustive
-server contract. Identifiers accept opaque strings and UUIDs of other versions
-after trimming surrounding whitespace, without changing their case. The resident identifier is required.
-Home Assistant `entry_id`,
-`subentry_id`, entity IDs and device IDs are separate internal identifiers.
-Private history storage keys are hashes of dwelling IDs, not OCEA resource IDs.
-Fixture UUIDs are synthetic placeholders, not captured identifiers.
+The schemas retain observed formats and the formats expected by the client
+models. A property not listed as required is optional. A nullable schema
+records a supported or tolerated form; it does not prove that the server sends
+`null`. For unobserved responses, model-derived types describe the client's
+expected values, not a complete guarantee about server responses.
 
-The supplied resident and dwelling observations contain consent objects with
-a boolean validity flag and string source and update date. They also show
-address components as strings, notification settings as booleans, and PDS
-locations as strings. These are forms in an anonymized account-specific
-capture, not proof of exhaustive types, presence or nullability. The
-integration rejects other types and null for the observed address and location
-components when present. Dates may
-have been replaced or altered during anonymization; no specific server date
-format is inferred from them.
+String fields must contain strings when present unless the schema explicitly
+allows `null`. Address components, PDS locations and dwelling designations
+follow this rule. PDS `emplacement` accepts a string or `null`.
 
-The integration parses consumption numbers and decimal strings, including a
-comma decimal separator. It parses reading dates as ISO dates or timestamps,
-but a `date-time` constraint would exclude date-only values. Invalid or
-unsupported values may be treated as unavailable by the integration; this is
-not proof that the server sends them. The portal also converts some values to
-dates and performs JavaScript arithmetic, but those conversions alone do not
-establish the raw JSON types. In particular, unclassified consumption items
-can retain an `isEstimated` value the client does not recognize as boolean.
+Numeric readings accept JSON numbers and decimal strings when required by the
+integration's parsing rules. Consumption parsing supports a comma decimal
+separator. Reading dates may be ISO dates or timestamps; unsupported values
+may be unavailable. These behaviors are compatibility rules, not evidence of
+all possible server representations.
 
-## Known values and presentation
+The supplied resident response places resident details under `resident`, and
+the dwelling response places dwelling details under `local`. The observations
+include a root-level string `codeClient` on the resident response; under
+`resident`, they include a string `civilite` and a null `externalIdentity`;
+under `local`, they include strings for `numeroLot` and `identificationLocal`,
+a boolean for `isPatrimoineHarmonie`, and a null `referenceClient`.
 
-The portal declares the fluid identifiers listed in the OpenAPI `Fluid`
-schema. It uses `Temperature` and `Hygrometrie` for comfort and defines the
-fluid groups `Eau`, `Chauffage`, `Thermique`, `Electricite`, `Gaz`,
-`Temperature` and `Hygrometrie`. The water PDS and dashboard observations
-contain `EauFroide` and `m3`. The integration recognizes `m3` for cold and
-warm water and `kWh` for `Cetc`; this does not establish all server units.
-The portal uses display labels `m3` for volume, `kWh` for energy and `U` for
-heating allocators. Its comfort graph labels use °C and % for temperature and
-humidity, respectively. Display labels do not establish the raw units returned
-by the comfort API or all fluid-to-unit mappings.
+The supplied OCEA portal JavaScript maps `resident.civilite`,
+`resident.externalIdentity`, `local.referenceClient` and `local.numeroLot`.
+The [ocea-exporter Go client](https://github.com/sywesk/ocea-exporter/blob/main/pkg/oceaapi/models.go)
+also defines `codeClient`, `resident.civilite`, `local.referenceClient`,
+`local.numeroLot`, `local.identificationLocal` and `local.isPatrimoineHarmonie`.
+The [gladys-ocea client](https://github.com/guim31/gladys-ocea/blob/main/src/ocea/parse.js)
+reads `local.identificationLocal`. A null observation does not establish a
+non-null representation for `externalIdentity` or `referenceClient`.
 
-The portal declares `Hour`, `Day` and `Month` granularities; supplied PDS
-requests show `Day` and `Month`. Comfort uses `Hour` for the day view, `Day`
-for week and month views, and `Month` for the year view. These client choices
-do not establish the server's allowed combinations or boundaries.
+The schemas also retain optional root-level counterparts of resident and
+dwelling fields represented by client models. Apart from resident response
+fields such as `codeClient`, `nomClient` and `logOutCallbackUrl`, these
+counterpart paths were not present at the root of the supplied responses.
+Their presence and nullable formats at those paths are not confirmed by the
+observations.
 
-## Remaining gaps
+Alert, dashboard measurement, insight, comfort and goal responses have not
+been observed in the supplied exchanges. Their partial structures reflect the
+fields and formats used by the client. Their OpenAPI types represent those
+client expectations; raw response types and nullability remain unconfirmed.
 
-| Data | Known structure and outstanding questions |
-| --- | --- |
-| Electricity profile, resident links, dwelling devices | Read operations are declared, but their complete response shapes, types and optionality are not established in OpenAPI. |
-| Resident, dwelling and site | The portal maps consent objects and lists of occupations and advertised fluids; observations also show some address and notification fields. Complete nested structures, server nullability and required fields still need evidence. |
-| PDS and devices | The integration checks selected identifier, location, coefficient and installation-date types. The complete device response, server formats and field presence remain uncertain. Portal reading types do not prove availability or server restrictions. |
-| Dashboard consumption | An excerpt has a decimal-comma string and `m3`; the client also parses numbers. Server representations, nulls, other fluids and units, rounding and aggregation remain incomplete. The excerpt's measurement is a replacement, not an actual reading. |
-| Consumption requests and series | Date strings and `Day`/`Month` requests are shown in fixtures, but accepted server date formats, time zones, boundary inclusivity, retention and aggregation rules are unknown. The integration parses ISO dates or timestamps and numeric values or strings. Complete item variants, requiredness, nullability and leak-estimate units remain unknown. |
-| Comfort series and dashboard | Portal mapping names interior min/average/max and dashboard summary fields, but no supplied comfort capture establishes their full response shape, raw units, numeric/date formats, missing/null behavior, exterior data or aggregation. See [comfort notes](domains/comfort.md). |
-| Consumption insights | The portal maps a breakdown list and converts the start value to a date, but raw value types, complete nested structure, units, period definitions and availability are not established. The breakdown is theoretical, not measured per-device usage. |
-| Dwelling and threshold alerts | Portal usage identifies some fields and alert values; complete response types, date formats, units, optionality, meanings and account or dwelling scope restrictions need verification. |
-| Goals | `eauFroide` and `eauChaude` are named in portal use, but their types, units, requiredness and complete response structure are unknown. |
+## Presentation and grouping
 
-Future observations should be obtained only for resources the account is
-authorized to access, then minimized and anonymized before being recorded.
-Do not fabricate fixtures to resolve gaps. See the [fixture policy](README.md#fixtures-and-privacy).
+Display units and labels are presentation details, not proof of the raw server
+unit for a fluid or measurement. Unit and fluid mappings are limited to the
+cases recognized by the integration.
+
+Portal granularity choices describe requested grouping. They do not establish
+server aggregation rules, date boundaries or which combinations are available.
+
+If PDS locations are missing or disagree, the integration uses a single known
+location when appropriate and an unclassified fallback otherwise. The fallback
+is for presentation only and does not change the measurement-point
+identifier.
+
+## Main unknowns
+
+The following areas remain only partially established:
+
+- Complete resident, dwelling, site and nested consent structures.
+- Dwelling devices and resident links.
+- Complete PDS and equipment optionality, dates and serial numbers.
+- Server representations and nullability for consumption, dashboards,
+  comfort, insights, alerts and goals.
+- Date formats, time zones, boundaries, aggregation and retention.
+- Unit and fluid mappings outside the observed integration paths.
+- The name and type of external identity values.
+
+Fixture values are synthetic replacements, not observations of original server
+data. Future observations must be limited to authorized resources and
+anonymized before recording. See the [fixture policy](README.md#fixtures-and-privacy).

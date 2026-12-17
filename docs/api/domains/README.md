@@ -54,7 +54,25 @@ usage. None of these three operations is implemented in the Python client.
 ## Alerts
 
 Dwelling alert reads and account-level threshold alerts are separate APIs.
-The portal filters current dwelling alerts to leaks and uses different lists
-for threshold history; role and authorization differences must be respected.
-The integration's leak entity instead derives its state from `fuiteEstimee`
-in consumption readings and does not query these alert APIs.
+The portal filters current dwelling alerts to `Fuite`, maps completed
+dwelling alerts to its leak-history model without retaining their type, and
+uses separate current and historical threshold lists. It requests threshold
+lists only for a particular role. These client choices do not establish the
+complete response, snapshot semantics or account permissions.
+
+The portal displays `numeroSerieAppareil` and `emplacementAppareil` on both
+alert models. Its device model separately uses `id`, `pdsId` and
+`numeroSerie`. The displayed alert models do not expose an alert ID or PDS
+ID, but this does not establish that the raw responses omit them. Serial
+matching is a candidate for associating an alert with a device; an absent,
+duplicated or conflicting serial cannot establish such an association.
+Neither current devices nor installation dates establish the full history of
+physical replacements.
+
+The portal displays loss and threshold values in m³, but display labels do
+not establish wire units. No alert response has been supplied for this
+reference. A 204 response is accepted by the generated portal client and
+returns null; its meaning is not established as an empty alert list.
+
+The integration's existing leak entity instead derives its state from
+`fuiteEstimee` in consumption readings and does not query these alert APIs.
