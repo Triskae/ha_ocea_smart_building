@@ -507,7 +507,11 @@ async def test_first_api_call_authenticates_when_token_is_missing(aiohttp_server
 async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch):
     state = {"api_response": {
         "resident": {"id": "resident-id", "prenom": "Synthetic"},
-        "occupations": [{"logementId": "synthetic-dwelling"}],
+        "occupations": [{
+            "logementId": "synthetic-dwelling",
+            "dateDebut": "2024-01-01T00:00:00Z",
+            "dateFin": None,
+        }],
     }}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession() as session:
@@ -518,10 +522,19 @@ async def test_get_resident_returns_validated_model(aiohttp_server, monkeypatch)
     assert [dwelling.id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
 
 
-async def test_get_resident_isolates_invalid_occupation(aiohttp_server, monkeypatch):
+async def test_get_resident_keeps_valid_occupation_among_invalid_entries(
+    aiohttp_server, monkeypatch, caplog
+):
     state = {"api_response": {
         "resident": {"id": "resident-id"},
-        "occupations": [{"logementId": None}, {"logementId": "synthetic-dwelling"}],
+        "occupations": [
+            {"logementId": None},
+            {
+                "logementId": "synthetic-dwelling",
+                "dateDebut": "2024-01-01T00:00:00Z",
+                "dateFin": None,
+            },
+        ],
     }}
     await _server(aiohttp_server, monkeypatch, state)
     async with aiohttp.ClientSession() as session:
@@ -529,6 +542,7 @@ async def test_get_resident_isolates_invalid_occupation(aiohttp_server, monkeypa
         client._auth._access_token = "token-placeholder"
         resident = await client.get_resident()
     assert [dwelling.id for dwelling in resident.dwellings] == ["synthetic-dwelling"]
+    assert "Ignoring invalid OCEA occupation" in caplog.text
 
 
 async def test_refresh_updates_rotated_refresh_token(aiohttp_server, monkeypatch):
