@@ -226,7 +226,10 @@ CETC history requests start at the later of its start and the earliest valid
 installation date among the discovered meters of that fluid. Requests respect
 inclusive occupation ends and skip future occupations. Invalid dates or
 overlapping occupations prevent history synchronization until discovery succeeds
-with valid periods.
+with valid periods. Within each dwelling's series, the progress key hashes the
+occupation's original start date, independently of its end date and the
+selected meter's installation date. When the end becomes known, progress is
+retained and pending requests are limited to the updated occupation bounds.
 The coordinator retains one selected device per PDS, so other devices returned
 for the same PDS are not considered. Missing or invalid installation dates are
 warned about; with partially valid dates the minimum of those dates is used, which
