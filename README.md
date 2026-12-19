@@ -237,35 +237,38 @@ deleted or migrated into the new statistics.
 After an update that changes a PDS statistic ID, reselect the new OCEA meter
 series in the Energy dashboard if that meter was previously selected.
 
-The integration progressively fetches daily dwelling water and CETC readings,
-starting at the later of the occupation start and the earliest valid installation
-date among the selected meters for that fluid. If some installation dates are
-missing or invalid, only valid dates are considered; if none is valid or no
-meter is found, the occupation start is used. Both cases produce a warning.
+The integration progressively fetches daily dwelling water and CETC readings
+for each occupation, starting at the later of its start and the earliest valid
+installation date among the selected meters for that fluid. If some installation
+dates are missing or invalid, only valid dates are considered; if none is valid
+or no meter is found, the occupation start is used. Both cases produce a warning.
 The actual earliest installation may be unknown, and the API's historical
 availability before the selected installation date is not established.
 Only one device per PDS is selected, and meter discovery is cached until the
 integration is reloaded. PDS history starts at the later of the occupation start
-and that PDS's selected meter installation date. A unique current occupation is
-required; missing or ambiguous start dates prevent backfill.
+and that PDS's selected meter installation date. Occupation end dates are inclusive;
+future occupations are ignored. Invalid dates or overlapping occupations prevent
+history synchronization until discovery succeeds with valid periods.
 
 The history manager runs separately from the five-hour current-data coordinator.
 It backfills completed days in inclusive periods ending at the end of each
 calendar year, bounded by the last completed day. If the server responds with
 HTTP 413, it reduces the requested range and persists that technical limit for
 the series; subsequent requests continue from the day after the last successful
-period. Once caught up, it checks the last three completed days daily and
-revisits older periods weekly using the same annual boundaries. A correction is
-applied when its period is rechecked; the time for a full pass depends on the
-amount of history. Missing readings are not estimated, and an omitted date is
-not treated as zero or as a deletion. Earlier readings from a replaced meter
-may not be requested from OCEA, but already imported readings are retained.
+period. Each occupation has independent progress and retries. Once caught up,
+it checks the last three completed days of active occupations daily and revisits
+older periods, including ended occupations, weekly using the same annual
+boundaries. A correction is applied when its period is rechecked; the time for a
+full pass depends on the amount of history. Missing readings are not estimated,
+and an omitted date is not treated as zero or as a deletion. Earlier readings
+from a replaced meter may not be requested from OCEA, but already imported
+readings are retained.
 
 The integration uses `Europe/Paris` as its calendar convention; OCEA's actual
 aggregation timezone is not established. Daily values are assigned to the last
 full hour of that day; they are not hourly measurements. The Home Assistant
 timezone does not affect the statistic ID or the day assigned to a reading. A
-PDS statistic series is identified by the dwelling, PDS and exact OCEA fluid. A
+PDS statistic series is identified by the dwelling and PDS. A
 replacement device using the same PDS therefore continues that PDS series; a
 different PDS creates a different series. Dwelling series have separate stable
 identifiers derived from the dwelling and fluid. Statistic display names include
@@ -276,9 +279,10 @@ Backfill progress and readings are cached privately in Home Assistant. If the
 cache is missing or invalid, the integration can rebuild history under the same
 statistic ID using Recorder and available OCEA data; existing Recorder
 statistics are neither reset nor deleted. Removing an entry deletes its cache
-but leaves Recorder statistics intact. Changing the occupation or meter
-installation date can change which dates OCEA is asked for, but does not change
-the PDS statistic ID.
+but leaves Recorder statistics intact. Changing or removing an occupation or
+changing a meter installation date can change which dates OCEA is asked for,
+but previously cached and published values are retained, even outside the new
+boundaries. These changes do not change the PDS statistic ID.
 
 Home Assistant does not support a fixed or entity price for an external water
 statistic; this integration does not provide a separate cost statistic.

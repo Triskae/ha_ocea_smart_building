@@ -1213,10 +1213,10 @@ async def test_dwelling_changed_bound_limits_rechecks_and_preserves_recorded_val
 
 
 @pytest.mark.parametrize("cursor", [date(2024, 1, 5), date(2024, 1, 20)])
-async def test_meter_installation_correction_removes_earlier_cached_days(
+async def test_meter_installation_correction_preserves_earlier_cached_days(
     hass: HomeAssistant, cursor: date,
 ) -> None:
-    """Reconcile and resume from a corrected, later meter installation date."""
+    """Keep earlier values and resume from a corrected installation date."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
@@ -2298,6 +2298,327 @@ async def test_calendar_boundaries_recorder_correction_and_cache_restore(
     ]
     assert [row["state"] for row in records] == pytest.approx([0, 1.5, 2, 3])
     assert [row["sum"] for row in records] == pytest.approx([0, 1.5, 3.5, 6.5])
+
+
+@pytest.mark.usefixtures("real_recorder")
+async def test_earlier_occupation_keeps_initial_statistics_consistent(
+    hass: HomeAssistant,
+) -> None:
+    """Recalculate previously published initial rows through multiple backfill passes."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_dwelling_fluids.return_value = ["EauFroide"]
+    current = {
+        "logementId": "local",
+        "dateDebut": "2025-01-01T00:00:00Z",
+        "dateFin": None,
+    }
+    older = {
+        "logementId": "local",
+        "dateDebut": "2023-01-01T00:00:00Z",
+        "dateFin": "2024-12-30T00:00:00Z",
+    }
+
+    def resident(*occupations: dict[str, object]) -> OCEAResident:
+        return OCEAResident.from_api({
+            "resident": {"id": "resident-id"},
+            "occupations": list(occupations),
+        })
+
+    client.get_resident.return_value = resident(current)
+    values = {
+        date(2023, 6, 1): 1,
+        date(2024, 6, 1): 1,
+        date(2025, 1, 2): 1,
+    }
+
+    def response(local_id: str, fluid: str, payload: OCEAConsumptionRequest):
+        start = date.fromisoformat(payload["debut"][:10])
+        end = date.fromisoformat(payload["fin"][:10])
+        return OCEAConsumptionSeries.from_api({
+            "unite": "m3",
+            "consommations": [
+                {"date": day.isoformat(), "valeur": value}
+                for day, value in values.items()
+                if start <= day <= end
+            ],
+        })
+
+    client.get_dwelling_consumption.side_effect = response
+    coordinator = _coordinator(hass, client, entry)
+    coordinator.async_set_updated_data(OCEAData(totals={}, meters={}))
+    statistic_id = _dwelling_statistic_id("local", "EauFroide")
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+
+    async def sums() -> list[float]:
+        await async_recorder_block_till_done(hass)
+        rows = await get_instance(hass).async_add_executor_job(
+            statistics_during_period, hass, datetime(2023, 1, 1, tzinfo=UTC),
+            None, {statistic_id}, "hour", None, {"sum", "state"},
+        )
+        return [row["sum"] for row in rows[statistic_id]]
+
+    with patch(
+        "custom_components.ocea_smart_building.history.dt_util.now",
+        return_value=datetime(2025, 1, 4, tzinfo=UTC),
+    ):
+        await manager._async_sync()
+        assert await sums() == [0, 1]
+
+        client.get_resident.return_value = resident(older, current)
+        manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+        await manager._async_sync()
+        assert await sums() == [1, 1, 2]
+
+        manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+        await manager._async_sync()
+        assert await sums() == [1, 2, 2, 3]
+
+    values[date(2023, 6, 1)] = 2
+    with patch(
+        "custom_components.ocea_smart_building.history.dt_util.now",
+        return_value=datetime(2025, 1, 12, tzinfo=UTC),
+    ):
+        await manager._async_sync()
+        assert await sums() == [2, 3, 3, 4]
+        await history_store(hass, entry.entry_id).async_remove()
+        manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+        await manager._async_sync()
+        await manager._async_sync()
+        assert await sums() == [2, 3, 3, 4]
+
+
+@pytest.mark.parametrize("end", [None, date(2024, 12, 31), date(2024, 1, 5)])
+async def test_daily_sync_rechecks_old_values_for_each_occupation(
+    hass: HomeAssistant, end: date | None,
+) -> None:
+    """Weekly rechecks reach old readings for open, active and ended periods."""
+    manager = _history_manager(hass)
+    manager._generation = "generation"
+    period = OccupationPeriod(date(2024, 1, 1), end)
+    statistic_id = _dwelling_statistic_id("local", "EauFroide")
+    manager._histories = {statistic_id: MeterHistory(period.start)}
+    value = 1
+
+    def response(local_id: str, fluid: str, payload: OCEAConsumptionRequest):
+        start = date.fromisoformat(payload["debut"][:10])
+        finish = date.fromisoformat(payload["fin"][:10])
+        items = [
+            {"date": day.isoformat(), "valeur": value}
+            for day in (date(2024, 1, 2), date(2024, 1, 4))
+            if start <= day <= finish
+        ]
+        return OCEAConsumptionSeries.from_api({"unite": "m3", "consommations": items})
+
+    manager.client.get_dwelling_consumption.side_effect = response
+    for offset in range(8):
+        last_day = date(2024, 1, 5) + timedelta(days=offset)
+        await manager._async_sync_series_period(
+            "EauFroide", period, last_day,
+            datetime(2024, 1, 6, tzinfo=UTC) + timedelta(days=offset),
+            None, statistic_id,
+        )
+        value = 2
+        if offset == 1 and (end is None or end > last_day):
+            assert manager._histories[statistic_id].days[date(2024, 1, 4)] == Decimal(2)
+
+    history = manager._histories[statistic_id]
+    assert history.days[date(2024, 1, 2)] == Decimal(2)
+    assert history.days[date(2024, 1, 4)] == Decimal(2)
+    assert _only_period(history).last_old_recheck == date(2024, 1, 12)
+    if end is not None:
+        assert all(
+            date.fromisoformat(call.args[2]["fin"][:10]) <= end
+            for call in manager.client.get_dwelling_consumption.await_args_list
+        )
+
+
+@pytest.mark.parametrize("kind", ["recent", "older"])
+@pytest.mark.parametrize("failure", ["error", "incomplete"])
+async def test_failed_recheck_retries_same_range_after_restart(
+    hass: HomeAssistant, kind: str, failure: str,
+) -> None:
+    """Persist failed rechecks and retry them on time without moving their cursor."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    client = AsyncMock(spec=OCEAApiClient)
+    coordinator = _coordinator(hass, client, entry)
+    coordinator.async_set_updated_data(OCEAData(totals={}, meters={}))
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    manager._generation = "generation"
+    occupation = OccupationPeriod(
+        date(2024, 1, 1), date(2024, 2, 1) if kind == "older" else None
+    )
+    statistic_id = _dwelling_statistic_id("local", "EauFroide")
+    manager._histories = {
+        statistic_id: MeterHistory(
+            occupation.start,
+            {date(2024, 1, 31): Decimal(1)},
+            {
+                _occupation_period_key(occupation): MeterPeriodHistory(
+                    occupation.start, occupation.end,
+                    date(2024, 2, 2) if kind == "older" else date(2024, 3, 11),
+                    recheck_cursor=occupation.start,
+                    last_old_recheck=date(2024, 3, 1) if kind == "older" else date(2024, 3, 10),
+                )
+            },
+        )
+    }
+    bad = (
+        OCEAApiError("temporary")
+        if failure == "error"
+        else OCEAConsumptionSeries.from_api({
+            "unite": "m3",
+            "consommations": [{
+                "date": "2024-01-31" if kind == "older" else "2024-03-09",
+                "valeur": "invalid",
+            }],
+        })
+    )
+    manager.client.get_dwelling_consumption.side_effect = [
+        bad, OCEAConsumptionSeries.from_api({"unite": "m3", "consommations": []}),
+    ]
+    now = datetime(2024, 3, 11, tzinfo=UTC)
+    await manager._async_sync_series_period(
+        "EauFroide", occupation, date(2024, 3, 10), now, None, statistic_id,
+    )
+    first_request = manager.client.get_dwelling_consumption.await_args.args[2]
+    _, histories = _load_histories(await manager.store.async_load())
+    saved = _only_period(histories[statistic_id])
+    assert saved.retry_kind == kind
+    client.get_resident.return_value = OCEAResident.from_api({
+        "resident": {"id": "resident-id"},
+        "occupations": [{
+            "logementId": "local",
+            "dateDebut": "2024-01-01T00:00:00Z",
+            "dateFin": "2024-02-01T00:00:00Z" if kind == "older" else None,
+        }],
+    })
+    client.get_dwelling_fluids.return_value = ["EauFroide"]
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    with (
+        patch(
+            "custom_components.ocea_smart_building.history.dt_util.now",
+            side_effect=[now + timedelta(seconds=30), now + timedelta(minutes=1)],
+        ),
+        patch("custom_components.ocea_smart_building.history.async_add_external_statistics"),
+    ):
+        await manager._async_sync()
+        assert client.get_dwelling_consumption.await_count == 1
+        assert manager._backfill_delay(now + timedelta(seconds=30), date(2024, 3, 10)) == 30
+        assert manager._backfill_delay(now + timedelta(minutes=1), date(2024, 3, 10)) == 0
+        await manager._async_sync()
+    assert client.get_dwelling_consumption.await_args.args[2] == first_request
+    saved = _only_period(manager._histories[statistic_id])
+    assert saved.retry_count == 0
+    assert saved.next_request is None
+
+
+async def test_failed_old_recheck_does_not_block_another_occupation(
+    hass: HomeAssistant,
+) -> None:
+    """Continue the current occupation when a closed-period recheck fails."""
+    manager = _history_manager(hass)
+    manager._generation = "generation"
+    old = OccupationPeriod(date(2024, 1, 1), date(2024, 2, 1))
+    current = OccupationPeriod(date(2024, 3, 1), None)
+    statistic_id = _dwelling_statistic_id("local", "EauFroide")
+    manager._histories = {
+        statistic_id: MeterHistory(
+            old.start,
+            periods={
+                _occupation_period_key(old): MeterPeriodHistory(
+                    old.start, old.end, date(2024, 2, 2),
+                    last_old_recheck=date(2024, 3, 1),
+                ),
+                _occupation_period_key(current): MeterPeriodHistory(
+                    current.start, None, date(2024, 3, 11),
+                    last_old_recheck=date(2024, 3, 10),
+                ),
+            },
+        )
+    }
+    manager.client.get_dwelling_consumption.side_effect = [
+        OCEAApiError("temporary"),
+        OCEAConsumptionSeries.from_api({
+            "unite": "m3",
+            "consommations": [{"date": "2024-03-10", "valeur": 2}],
+        }),
+    ]
+    with patch("custom_components.ocea_smart_building.history.async_add_external_statistics"):
+        await manager._async_sync_series(
+            "EauFroide", (old, current), date(2024, 3, 10),
+            datetime(2024, 3, 11, tzinfo=UTC), None, statistic_id,
+        )
+    history = manager._histories[statistic_id]
+    assert history.days[date(2024, 3, 10)] == Decimal(2)
+    assert history.periods[_occupation_period_key(old)].retry_kind == "older"
+    assert history.periods[_occupation_period_key(current)].retry_count == 0
+
+
+async def test_retry_respects_a_later_meter_installation(hass: HomeAssistant) -> None:
+    """Do not retry dates before a corrected meter installation."""
+    manager = _history_manager(hass)
+    manager._generation = "generation"
+    occupation = OccupationPeriod(date(2024, 1, 1), None)
+    meter = _meter("2024-01-10")
+    statistic_id = _meter_statistic_id("local", meter)
+    now = datetime(2024, 1, 20, tzinfo=UTC)
+    manager._histories = {
+        statistic_id: MeterHistory(
+            occupation.start,
+            periods={
+                _occupation_period_key(occupation): MeterPeriodHistory(
+                    occupation.start, None, date(2024, 1, 1),
+                    next_request=now, retry_count=1,
+                    retry_start=date(2024, 1, 1),
+                    retry_end=date(2024, 1, 15),
+                    retry_kind="backfill",
+                )
+            },
+        )
+    }
+    manager.client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api({
+        "unite": "m3", "consommations": [],
+    })
+    await manager._async_sync_series_period(
+        "EauFroide", occupation, date(2024, 1, 19), now,
+        OCEAMeterReading(meter, None, None), statistic_id,
+    )
+    request = manager.client.get_pds_consumption.await_args.args[2]
+    assert request["debut"].startswith("2024-01-10")
+    assert request["fin"].startswith("2024-01-15")
+
+
+async def test_existing_retry_without_saved_range_is_resumed(hass: HomeAssistant) -> None:
+    """Resume older cached retries rather than repeatedly scheduling no work."""
+    manager = _history_manager(hass)
+    manager._generation = "generation"
+    occupation = OccupationPeriod(date(2024, 1, 1), date(2024, 2, 1))
+    statistic_id = _dwelling_statistic_id("local", "EauFroide")
+    now = datetime(2024, 3, 11, tzinfo=UTC)
+    manager._histories = {
+        statistic_id: MeterHistory(
+            occupation.start,
+            periods={
+                _occupation_period_key(occupation): MeterPeriodHistory(
+                    occupation.start, occupation.end, date(2024, 2, 2),
+                    next_request=now, retry_count=1,
+                    last_old_recheck=date(2024, 3, 10),
+                )
+            },
+        )
+    }
+    manager.client.get_dwelling_consumption.return_value = OCEAConsumptionSeries.from_api({
+        "unite": "m3", "consommations": [],
+    })
+    await manager._async_sync_series_period(
+        "EauFroide", occupation, date(2024, 3, 10), now, None, statistic_id,
+    )
+    manager.client.get_dwelling_consumption.assert_awaited_once()
+    period = _only_period(manager._histories[statistic_id])
+    assert period.next_request is None
+    assert period.retry_count == 0
 
 
 @pytest.mark.usefixtures("real_recorder")
@@ -3566,11 +3887,11 @@ def separated_occupations() -> OCEAResident:
     )
 
 
-async def test_multi_occupation_reconciles_cached_vacation_days(
+async def test_multi_occupation_preserves_cached_vacancy_days(
     hass: HomeAssistant,
     separated_occupations: OCEAResident,
 ) -> None:
-    """Remove cached consumption from a gap while retaining occupied-day values."""
+    """Preserve already cached consumption even when it falls in a gap."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     entry.add_to_hass(hass)
     client = AsyncMock(spec=OCEAApiClient)
@@ -3693,7 +4014,7 @@ async def test_future_occupation_requests_stop_at_last_complete_day(
     requests = [call.args[2] for call in client.get_dwelling_consumption.call_args_list]
     assert [(item["debut"][:10], item["fin"][:10]) for item in requests] == [
         ("2024-01-01", "2024-07-14"),
-        ("2024-07-15", "2024-07-15"),
+        ("2024-07-13", "2024-07-15"),
     ]
     assert manager._histories is not None
     periods = manager._histories[_dwelling_statistic_id("local", "EauFroide")].periods

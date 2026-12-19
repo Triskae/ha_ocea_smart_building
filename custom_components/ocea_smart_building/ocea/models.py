@@ -144,14 +144,6 @@ class OCEAConsumptionResponse(TypedDict, total=False):
     consommations: list[object]
 
 
-class OCEAOccupationResponse(TypedDict, total=False):
-    """Known nullable fields received for an occupation."""
-
-    logementId: str | None
-    dateDebut: object
-    dateFin: object
-
-
 @dataclass(frozen=True, slots=True)
 class OCEADashboardData:
     """Validated dashboard consumption."""
