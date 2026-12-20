@@ -30,13 +30,13 @@ def _sensor(
     entry.add_to_hass(hass)
     coordinator = OCEADataUpdateCoordinator(hass, Mock(), entry, dwelling_model("local-123"))
     meter = OCEAMeter.from_api(
-        {"id": "pds-cold-1", "fluide": "EauFroide"},
-        {"pdsId": "pds-cold-1", "numeroSerie": "SERIAL-1"},
+        {"id": "pds-cold-1", "code": "pds-cold-1", "fluide": "EauFroide"},
+        {"id": "device", "pdsId": "pds-cold-1", "datePose": "2024-01-01", "numeroSerie": "SERIAL-1"},
     )
     coordinator.data = OCEAData(
         totals={},
         meters={
-            meter.identifier: OCEAMeterReading(
+            meter.pds.id: OCEAMeterReading(
                 meter=meter,
                 value=Decimal(1),
                 latest_date=date(2026, 9, 15),

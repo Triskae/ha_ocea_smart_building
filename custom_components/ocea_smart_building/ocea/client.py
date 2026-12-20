@@ -23,7 +23,6 @@ from .models import (
     OCEAConsumptionSeries,
     OCEADashboardData,
     OCEADeviceData,
-    OCEADevicesRequest,
     OCEADwellingDetails,
     OCEADwellingFluids,
     OCEAPdsData,
@@ -52,6 +51,52 @@ _SAFE_VALUES = {
     }),
     "unite": frozenset({"m3", "kWh"}),
 }
+
+
+class OCEAPdsList(list[OCEAPdsData]):
+    """Valid PDS and identifiers affected by rejected responses."""
+
+    def __init__(self) -> None:
+        """Initialize an empty response."""
+        super().__init__()
+        self.incomplete_ids: set[str] = set()
+        self.incomplete_codes: set[str] = set()
+        self.unknown_incomplete = False
+
+    def record_invalid(self, raw: object) -> None:
+        """Track whether a rejected point can be identified safely."""
+        pds_id = raw.get("id") if isinstance(raw, dict) else None
+        code = raw.get("code") if isinstance(raw, dict) else None
+        if isinstance(pds_id, str) and pds_id.strip():
+            self.incomplete_ids.add(pds_id.strip())
+        else:
+            self.unknown_incomplete = True
+        if isinstance(code, str) and code.strip():
+            self.incomplete_codes.add(code.strip())
+        else:
+            self.unknown_incomplete = True
+
+
+class OCEADeviceList(list[OCEADeviceData]):
+    """Valid devices and the PDS codes affected by rejected responses."""
+
+    def __init__(self) -> None:
+        """Initialize an empty response."""
+        super().__init__()
+        self.incomplete_codes: set[str] = set()
+        self.rejected_device_ids: set[str] = set()
+        self.unknown_incomplete = False
+
+    def record_invalid(self, raw: object) -> None:
+        """Track whether a rejected item can be attributed to a PDS."""
+        code = raw.get("pdsId") if isinstance(raw, dict) else None
+        if isinstance(code, str) and code.strip():
+            self.incomplete_codes.add(code.strip())
+        else:
+            self.unknown_incomplete = True
+        device_id = raw.get("id") if isinstance(raw, dict) else None
+        if isinstance(device_id, str) and device_id.strip():
+            self.rejected_device_ids.add(device_id.strip())
 
 
 class OCEAApiClient:
@@ -174,19 +219,34 @@ class OCEAApiClient:
             raise OCEADataError("Dwelling identifier does not match request")
         return list(OCEADwellingFluids.from_api(result).fluids)
 
-    async def get_pds(self, local_id: str) -> list[OCEAPdsData]:
+    async def get_pds(self, local_id: str) -> OCEAPdsList:
         """Get a dwelling's points of measurement."""
         result = await self._api_request(
             "GET", f"/api/v1/local/{quote(local_id, safe='')}/pds", diagnostic="pds"
         )
-        return _validated_items(result, is_pds_response, OCEAPdsData.from_api, "PDS")
-
-    async def get_appareils(self, payload: OCEADevicesRequest) -> list[OCEADeviceData]:
-        """Get the devices associated with the given points of measurement."""
-        result = await self._api_request(
-            "POST", "/api/v1/local/appareils", payload, diagnostic="devices"
+        points = OCEAPdsList()
+        points.extend(
+            _validated_items(
+                result, is_pds_response, OCEAPdsData.from_api, "PDS",
+                on_invalid=points.record_invalid,
+            )
         )
-        return _validated_items(result, is_device_response, OCEADeviceData.from_api, "device")
+        return points
+
+    async def get_appareils(self, local_id: str) -> OCEADeviceList:
+        """Get the devices associated with a dwelling."""
+        result = await self._api_request(
+            "GET", f"/api/v1/local/{quote(local_id, safe='')}/appareils",
+            diagnostic="devices",
+        )
+        devices = OCEADeviceList()
+        devices.extend(
+            _validated_items(
+                result, is_device_response, OCEADeviceData.from_api, "device",
+                on_invalid=devices.record_invalid,
+            )
+        )
+        return devices
 
     async def get_pds_consumption(
         self, local_id: str, pds_id: str, payload: OCEAConsumptionRequest
@@ -302,6 +362,8 @@ def _validated_items(
     validate: Callable[[dict[str, object]], TypeGuard[_ResponseT]],
     convert: Callable[[_ResponseT], _ModelT],
     kind: str,
+    *,
+    on_invalid: Callable[[object], None] | None = None,
 ) -> list[_ModelT]:
     """Validate a response list without discarding independent invalid items."""
     if not isinstance(response, list):
@@ -310,6 +372,8 @@ def _validated_items(
     for raw in response:
         try:
             items.append(convert(_validated_response(_object_response(raw), validate)))
-        except OCEADataError:
-            _LOGGER.warning("Ignoring an invalid OCEA %s", kind)
+        except OCEADataError as err:
+            _LOGGER.warning("Ignoring an invalid OCEA %s: %s", kind, err)
+            if on_invalid is not None:
+                on_invalid(raw)
     return items

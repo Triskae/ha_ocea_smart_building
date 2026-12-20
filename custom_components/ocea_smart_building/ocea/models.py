@@ -8,18 +8,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from typing import Literal, NotRequired, Required, TypedDict, TypeGuard, cast
+from typing import Literal, NotRequired, TypedDict, TypeGuard, cast
 
 from .const import OCEA_TIME_ZONE
 from .exceptions import OCEAApiError, OCEADataError, OCEAResidentIdentityError
 
 _LOGGER = logging.getLogger(__name__)
-
-
-class OCEADevicesRequest(TypedDict):
-    """Request for devices associated with measurement points."""
-
-    pdsIds: list[str]
 
 
 class OCEAConsumptionRequest(TypedDict):
@@ -41,14 +35,19 @@ class OCEADashboardConsumption(TypedDict, total=False):
 class OCEAPdsResponse(TypedDict, total=False):
     """Point-of-measurement fields used for discovery."""
 
-    id: Required[str]
+    id: str | None
+    code: str | None
     fluide: str | None
 
 
 class OCEADeviceResponse(TypedDict, total=False):
-    """Device field used to match a measurement point."""
+    """Physical device fields used to match a measurement point."""
 
-    pdsId: Required[str]
+    id: str | None
+    pdsId: str | None
+    numeroSerie: str | None
+    datePose: str | None
+    fc: float | None
 
 
 class OCEAConsumptionBase(TypedDict, total=False):
@@ -164,16 +163,23 @@ class OCEAPdsData:
     """A discovered measurement point before filtering unsupported fluids."""
 
     id: str
+    code: str
     fluid: str | None
     raw: Mapping[str, object] = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "id", _required_pds_identifier({"id": self.id}, "id"))
+        object.__setattr__(self, "code", _required_pds_code({"code": self.code}, "code"))
 
     @classmethod
     def from_api(cls, data: OCEAPdsResponse) -> OCEAPdsData:
         """Convert a validated point of measurement."""
-        return cls(_required_pds_identifier(data, "id"), data.get("fluide"), data)
+        return cls(
+            _required_pds_identifier(data, "id"),
+            _required_pds_code(data, "code"),
+            data.get("fluide"),
+            data,
+        )
 
     def as_meter(self, device: OCEADeviceData | None) -> OCEAMeter:
         """Validate selected meter metadata and attach the matching device."""
@@ -182,20 +188,33 @@ class OCEAPdsData:
 
 @dataclass(frozen=True, slots=True)
 class OCEADeviceData:
-    """Device response matched to a measurement point."""
+    """Received physical device response matched to a measurement point."""
 
-    pds_id: str
+    id: str
+    pds_code: str
+    installation_day: date | None
     raw: Mapping[str, object] = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "id", _required_identifier({"id": self.id}, "id", "device identifier"))
         object.__setattr__(
-            self, "pds_id", _required_pds_identifier({"pdsId": self.pds_id}, "pdsId")
+            self, "pds_code", _required_pds_code({"pdsId": self.pds_code}, "pdsId")
         )
+        if self.installation_day is not None and (
+            not isinstance(self.installation_day, date)
+            or isinstance(self.installation_day, datetime)
+        ):
+            raise OCEADataError("Invalid device installation date")
 
     @classmethod
     def from_api(cls, data: OCEADeviceResponse) -> OCEADeviceData:
         """Convert a validated device response."""
-        return cls(_required_pds_identifier(data, "pdsId"), data)
+        return cls(
+            _required_identifier(data, "id", "device identifier"),
+            _required_pds_code(data, "pdsId"),
+            parse_calendar_date(data["datePose"]) if data.get("datePose") is not None else None,
+            data,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,6 +401,7 @@ def is_dashboard_consumption(data: dict[str, object]) -> TypeGuard[OCEADashboard
 def is_pds_response(data: dict[str, object]) -> TypeGuard[OCEAPdsResponse]:
     """Validate fields used from a measurement point response."""
     _required_pds_identifier(data, "id")
+    _required_pds_code(data, "code")
     _validate_fields(
         data,
         {
@@ -393,7 +413,21 @@ def is_pds_response(data: dict[str, object]) -> TypeGuard[OCEAPdsResponse]:
 
 def is_device_response(data: dict[str, object]) -> TypeGuard[OCEADeviceResponse]:
     """Validate fields used from a device response."""
-    _required_pds_identifier(data, "pdsId")
+    _required_identifier(data, "id", "device identifier")
+    _required_pds_code(data, "pdsId")
+    if data.get("datePose") is not None:
+        parse_calendar_date(data["datePose"])
+    _validate_fields(
+        data,
+        {
+            "id": (str, type(None)),
+            "numeroSerie": (str, type(None)),
+            "datePose": (str, type(None)),
+            "fc": (int, float, type(None)),
+        },
+    )
+    if isinstance(data.get("fc"), bool):
+        raise OCEADataError("Invalid meter field: fc")
     return True
 
 
@@ -716,6 +750,23 @@ def _required_pds_identifier(data: Mapping[str, object], key: str) -> str:
     return _required_identifier(data, key, "PDS identifier")
 
 
+def _required_pds_code(data: Mapping[str, object], key: str) -> str:
+    """Require an opaque string PDS code."""
+    return _required_identifier(data, key, "PDS code")
+
+
+def parse_calendar_date(value: object) -> date:
+    """Parse an OCEA calendar day without exposing its source value."""
+    if not isinstance(value, str):
+        raise OCEADataError("Missing or invalid OCEA date")
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value)
+        return datetime.fromisoformat(value).date()
+    except ValueError as err:
+        raise OCEADataError("Missing or invalid OCEA date") from err
+
+
 def _optional_number(data: Mapping[str, object], key: str) -> float | None:
     value = data.get(key)
     if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
@@ -728,6 +779,7 @@ class OCEAPds:
     """OCEA point of measurement metadata."""
 
     id: str
+    code: str
     fluid: str
     location: str | None = None
     reading_type: str | None = None
@@ -737,12 +789,14 @@ class OCEAPds:
         object.__setattr__(
             self, "id", _required_identifier({"id": self.id}, "id", "PDS identifier")
         )
+        object.__setattr__(self, "code", _required_pds_code({"code": self.code}, "code"))
 
     @classmethod
     def from_api(cls, data: Mapping[str, object]) -> OCEAPds:
         """Build a PDS model from an OCEA response."""
         return cls(
             id=_required_pds_identifier(data, "id"),
+            code=_required_pds_code(data, "code"),
             fluid=str(data.get("fluide", "")),
             location=_optional_string(data, "emplacement"),
             reading_type=_optional_string(data, "typeReleve"),
@@ -751,18 +805,44 @@ class OCEAPds:
 
 
 @dataclass(frozen=True, slots=True)
-class OCEAMeter:
-    """OCEA PDS enriched with its installed device metadata."""
+class OCEADevice:
+    """OCEA physical device."""
 
-    pds: OCEAPds
+    id: str
+    installation_date: str | None
     serial_number: str | None = None
-    installation_date: str | None = None
     correction_factor: float | None = None
 
-    @property
-    def identifier(self) -> str:
-        """Return the stable OCEA identifier for this meter."""
-        return self.pds.id
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "id",
+            _required_identifier({"id": self.id}, "id", "device identifier"),
+        )
+        if self.installation_date is not None:
+            parse_calendar_date(self.installation_date)
+
+    @classmethod
+    def from_api(cls, data: Mapping[str, object]) -> OCEADevice:
+        """Build a physical device from its API metadata."""
+        device_id = _required_identifier(data, "id", "device identifier")
+        installation_date = _optional_string(data, "datePose")
+        if installation_date is not None:
+            parse_calendar_date(installation_date)
+        return cls(
+            id=device_id,
+            serial_number=_optional_string(data, "numeroSerie"),
+            installation_date=installation_date,
+            correction_factor=_optional_number(data, "fc"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OCEAMeter:
+    """One OCEA PDS reading associated with an optional physical device."""
+
+    pds: OCEAPds
+    device: OCEADevice | None = None
 
     @classmethod
     def from_api(
@@ -772,12 +852,8 @@ class OCEAMeter:
     ) -> OCEAMeter:
         """Build a meter model from PDS and device responses."""
         pds = OCEAPds.from_api(pds_data)
-        if device_data is not None and _required_pds_identifier(device_data, "pdsId") != pds.id:
-            raise OCEADataError("Device PDS identifier does not match measurement point")
-        device = device_data if device_data is not None else {}
-        return cls(
-            pds=pds,
-            serial_number=_optional_string(device, "numeroSerie"),
-            installation_date=_optional_string(device, "datePose"),
-            correction_factor=_optional_number(device, "fc"),
-        )
+        if device_data is not None and _required_pds_code(device_data, "pdsId") != pds.code:
+            raise OCEADataError("Device PDS code does not match measurement point")
+        if device_data is None:
+            return cls(pds=pds)
+        return cls(pds=pds, device=OCEADevice.from_api(device_data))

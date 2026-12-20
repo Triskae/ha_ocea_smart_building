@@ -57,19 +57,22 @@ def _coordinator_data(pds_id: str, fluid: str, value: str) -> OCEAData:
     meter = OCEAMeter.from_api(
         {
             "id": pds_id,
+            "code": pds_id,
             "fluide": fluid,
             "emplacement": "Cuisine",
         },
         {
             "id": f"device-{pds_id}",
             "pdsId": pds_id,
+            "datePose": "2024-01-01",
             "numeroSerie": f"serial-{pds_id}",
+            "fc": 1.25,
         },
     )
     return OCEAData(
         totals={PDS_FLUID_METADATA[fluid].dashboard_sensor_key: Decimal(value)},
         meters={
-            meter.identifier: OCEAMeterReading(
+            meter.pds.id: OCEAMeterReading(
                 meter=meter,
                 value=Decimal(value),
                 latest_date=date(2026, 9, 15),
@@ -174,8 +177,8 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
                                 "reading_type": None,
                                 "fce": None,
                                 "serial_number": REDACTED,
-                                "installation_date": None,
-                                "correction_factor": None,
+                                "installation_date": "2024-01-01",
+                                "correction_factor": 1.25,
                             },
                             "value": 1.23,
                             "latest_date": "2026-09-15",
@@ -212,8 +215,8 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
                                 "reading_type": None,
                                 "fce": None,
                                 "serial_number": REDACTED,
-                                "installation_date": None,
-                                "correction_factor": None,
+                                "installation_date": "2024-01-01",
+                                "correction_factor": 1.25,
                             },
                             "value": 4.56,
                             "latest_date": "2026-09-15",
@@ -237,6 +240,35 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
     ]
     assert runtime.client.is_authenticated is False
     assert runtime.session.mock_calls == []
+
+
+async def test_diagnostics_with_no_physical_device(hass: HomeAssistant) -> None:
+    """Keep device fields empty when a PDS has no confirmed physical device."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_EMAIL: EMAIL})
+    entry.add_to_hass(hass)
+    subentry = _add_subentry(hass, entry, "local-only", 1)
+    runtime = _runtime({})
+    data = _coordinator_data("pds", "EauFroide", "1")
+    reading = data.meters["pds"]
+    data.meters["pds"] = replace(reading, meter=replace(reading.meter, device=None))
+    coordinator = Mock(
+        spec=OCEADataUpdateCoordinator,
+        data=data,
+        last_update_success=True,
+        last_exception=None,
+    )
+    history = OCEAHistoryManager(hass, runtime.client, coordinator, "local-only", "only")
+    runtime.dwellings[subentry.subentry_id] = OCEADwellingRuntime(
+        subentry.subentry_id, "local-only", coordinator, history
+    )
+    entry.runtime_data = runtime
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+
+    meter = diagnostics["dwellings"][0]["coordinator"]["data"]["meters"][0]["meter"]
+    assert meter["serial_number"] is None
+    assert meter["installation_date"] is None
+    assert meter["correction_factor"] is None
 
 
 async def test_diagnostics_filter_totals_using_fluid_metadata(

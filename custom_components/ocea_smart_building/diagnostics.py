@@ -105,14 +105,20 @@ def _coordinator_data_diagnostics(
         "meters": [
             {
                 "meter": {
-                    "pds_id": reading.meter.identifier,
+                    "pds_id": reading.meter.pds.id,
                     "fluid": reading.meter.pds.fluid,
                     "location": reading.meter.pds.location,
                     "reading_type": reading.meter.pds.reading_type,
                     "fce": reading.meter.pds.fce,
-                    "serial_number": reading.meter.serial_number,
-                    "installation_date": reading.meter.installation_date,
-                    "correction_factor": reading.meter.correction_factor,
+                    "serial_number": (
+                        reading.meter.device.serial_number if reading.meter.device else None
+                    ),
+                    "installation_date": (
+                        reading.meter.device.installation_date if reading.meter.device else None
+                    ),
+                    "correction_factor": (
+                        reading.meter.device.correction_factor if reading.meter.device else None
+                    ),
                 },
                 "value": float(reading.value) if reading.value is not None else None,
                 "latest_date": (

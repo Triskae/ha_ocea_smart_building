@@ -11,6 +11,7 @@ from .exceptions import (
 from .models import (
     OccupationStatus,
     OCEAAddress,
+    OCEADevice,
     OCEADwelling,
     OCEADwellingDetails,
     OCEADwellingReference,
@@ -25,6 +26,7 @@ __all__ = [
     "OCEAApiError",
     "OCEAAuthError",
     "OCEADataError",
+    "OCEADevice",
     "OCEADwelling",
     "OCEADwellingDetails",
     "OCEADwellingReference",

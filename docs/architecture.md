@@ -139,6 +139,11 @@ instants, while history uses the calendar dates written by the API for occupatio
 start and end. Meter installation dates retain their existing calendar-date
 interpretation.
 
+PDS and physical meters are independent domain objects. The API's device
+`pdsId` is retained in `OCEADeviceData` for inventory matching, not in
+`OCEADevice`. An `OCEAMeter` explicitly associates a PDS with its confirmed
+physical meter, when one is known.
+
 The coordinator ignores individual consumption readings with invalid or
 missing dates or values, warns without logging their contents, and aggregates
 the remaining values. A partial total can understate actual consumption; a

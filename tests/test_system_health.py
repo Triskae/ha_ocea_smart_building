@@ -141,13 +141,13 @@ async def test_system_health_info_reports_available_meter_readings(
     """Test zero-valued meter readings are included as available."""
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
-    meter = OCEAMeter(pds=OCEAPds(id="meter-1", fluid="EauFroide"))
+    meter = OCEAMeter(pds=OCEAPds(id="meter-1", code="meter-1", fluid="EauFroide"))
     coordinator = Mock(
         last_update_success=True,
         data=OCEAData(
             totals={},
             meters={
-                meter.identifier: OCEAMeterReading(
+                meter.pds.id: OCEAMeterReading(
                     meter=meter, value=Decimal(0), latest_date=date(2026, 11, 8)
                 )
             },
@@ -182,17 +182,17 @@ async def test_system_health_info_reports_partial_meter_readings(
     """Test unavailable meter readings are counted without exposing identities."""
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
-    available_meter = OCEAMeter(pds=OCEAPds(id="meter-1", fluid="EauFroide"))
-    unavailable_meter = OCEAMeter(pds=OCEAPds(id="meter-2", fluid="EauFroide"))
+    available_meter = OCEAMeter(pds=OCEAPds(id="meter-1", code="meter-1", fluid="EauFroide"))
+    unavailable_meter = OCEAMeter(pds=OCEAPds(id="meter-2", code="meter-2", fluid="EauFroide"))
     coordinator = Mock(
         last_update_success=True,
         data=OCEAData(
             totals={},
             meters={
-                available_meter.identifier: OCEAMeterReading(
+                available_meter.pds.id: OCEAMeterReading(
                     meter=available_meter, value=Decimal("0.321"), latest_date=date(2026, 11, 8)
                 ),
-                unavailable_meter.identifier: OCEAMeterReading(
+                unavailable_meter.pds.id: OCEAMeterReading(
                     meter=unavailable_meter, value=None, latest_date=None
                 ),
             },
@@ -228,14 +228,14 @@ async def test_system_health_info_aggregates_all_loaded_entries(
     second_entry = MockConfigEntry(domain=DOMAIN)
     second_entry.add_to_hass(hass)
 
-    first_meter = OCEAMeter(pds=OCEAPds(id="meter-1", fluid="EauFroide"))
-    second_meter = OCEAMeter(pds=OCEAPds(id="meter-2", fluid="EauFroide"))
+    first_meter = OCEAMeter(pds=OCEAPds(id="meter-1", code="meter-1", fluid="EauFroide"))
+    second_meter = OCEAMeter(pds=OCEAPds(id="meter-2", code="meter-2", fluid="EauFroide"))
     first_coordinator = Mock(
         last_update_success=True,
         data=OCEAData(
             totals={},
             meters={
-                first_meter.identifier: OCEAMeterReading(
+                first_meter.pds.id: OCEAMeterReading(
                     meter=first_meter, value=Decimal("0.321"), latest_date=date(2026, 11, 8)
                 )
             },
@@ -246,7 +246,7 @@ async def test_system_health_info_aggregates_all_loaded_entries(
         data=OCEAData(
             totals={},
             meters={
-                second_meter.identifier: OCEAMeterReading(
+                second_meter.pds.id: OCEAMeterReading(
                     meter=second_meter, value=Decimal("0.25"), latest_date=date(2026, 11, 8)
                 )
             },
@@ -312,7 +312,7 @@ async def test_system_health_tracks_real_entry_lifecycle(hass: HomeAssistant) ->
         )
         client.return_value.get_dwelling_details.side_effect = dwelling_details
         client.return_value.get_pds.return_value = [
-            OCEAPdsData.from_api({"id": "pds-1", "fluide": "EauFroide"})
+            OCEAPdsData.from_api({"id": "pds-1", "code": "pds-1", "fluide": "EauFroide"})
         ]
         client.return_value.get_appareils.return_value = []
         client.return_value.get_consumptions.return_value = []

@@ -69,7 +69,9 @@ from custom_components.ocea_smart_building.ocea import (
     OCEAApiClient,
     OCEAApiError,
     OCEAAuthError,
+    OCEADataError,
     OCEAMeter,
+    OCEAPds,
     OCEAResident,
 )
 from custom_components.ocea_smart_building.ocea.models import (
@@ -107,10 +109,20 @@ def _meter(
     fluid: str = "EauFroide",
     pds_id: str = "pds-1",
 ) -> OCEAMeter:
-    return OCEAMeter.from_api(
-        {"id": pds_id, "fluide": fluid},
-        {"pdsId": pds_id, "datePose": installation_date, "numeroSerie": "example"},
-    )
+    try:
+        return OCEAMeter.from_api(
+            {"id": pds_id, "code": pds_id, "fluide": fluid},
+            {
+                "id": f"device-{pds_id}",
+                "pdsId": pds_id,
+                "datePose": installation_date,
+                "numeroSerie": "example",
+            },
+        )
+    except OCEADataError:
+        return OCEAMeter(pds=OCEAPds.from_api({
+            "id": pds_id, "code": pds_id, "fluide": fluid
+        }))
 
 
 def _coordinator(
@@ -349,7 +361,7 @@ async def test_history_worker_cancels_other_series_after_unexpected_error(
     coordinator.async_set_updated_data(OCEAData(
         totals={},
         meters={
-            meter.identifier: OCEAMeterReading(meter=meter, value=None, latest_date=None)
+            meter.pds.id: OCEAMeterReading(meter=meter, value=None, latest_date=None)
             for meter in meters
         },
     ))
@@ -364,7 +376,7 @@ async def test_history_worker_cancels_other_series_after_unexpected_error(
     async def sync_meter(
         reading: OCEAMeterReading, occupation_start: date, today: date, now: datetime
     ) -> None:
-        if reading.meter.identifier == meters[0].identifier:
+        if reading.meter.pds.id == meters[0].pds.id:
             await second_started.wait()
             first_failed.set()
             raise RuntimeError("sensitive-placeholder")
@@ -481,6 +493,8 @@ def test_occupation_and_meter_dates_are_distinct() -> None:
     assert _history_start(date(2024, 1, 4), _meter()) == date(2024, 1, 4)
     with pytest.raises(OCEAApiError):
         _history_start(start, _meter(None))
+    with pytest.raises(OCEAApiError):
+        _history_start(start, OCEAMeter(pds=_meter().pds))
 
 
 @pytest.mark.parametrize(
@@ -791,7 +805,7 @@ async def test_empty_occupation_response_preserves_cached_history(
     coordinator.async_set_updated_data(OCEAData(
         totals={},
         meters={
-            meter.identifier: OCEAMeterReading(
+            meter.pds.id: OCEAMeterReading(
                 meter=meter, value=None, latest_date=None
             )
         },
@@ -831,7 +845,7 @@ async def test_history_does_not_fetch_without_unique_occupation(
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
         totals={},
-        meters={meter.identifier: OCEAMeterReading(meter=meter, value=None, latest_date=None)},
+        meters={meter.pds.id: OCEAMeterReading(meter=meter, value=None, latest_date=None)},
     ))
     with patch(
         "custom_components.ocea_smart_building.history.dt_util.now",
@@ -889,7 +903,7 @@ async def test_dwelling_history_start_uses_selected_meters(
     coordinator.async_set_updated_data(OCEAData(
         totals={},
         meters={
-            meter.identifier: _build_meter_data(meter, {"unite": "m3", "consommations": []})
+            meter.pds.id: _build_meter_data(meter, {"unite": "m3", "consommations": []})
             for meter in meters
         },
     ))
@@ -934,7 +948,7 @@ async def test_dwelling_fluids_have_independent_installation_bounds(
     coordinator.async_set_updated_data(OCEAData(
         totals={},
         meters={
-            meter.identifier: _build_meter_data(meter, {"unite": "m3", "consommations": []})
+            meter.pds.id: _build_meter_data(meter, {"unite": "m3", "consommations": []})
             for meter in (cold, hot)
         },
     ))
@@ -969,6 +983,11 @@ def test_history_and_statistic_ids_are_stable_per_pds() -> None:
     meter = _meter()
     key = sha256(b"local\0pds-1").hexdigest()
     assert _history_id("local", meter) == key
+    distinct_code = OCEAMeter.from_api(
+        {"id": "pds-1", "code": "other-code", "fluide": "EauFroide"},
+        {"id": "device", "pdsId": "other-code"},
+    )
+    assert _history_id("local", distinct_code) == key
     assert _history_id("local", _meter(fluid="EauChaude")) == key
     assert _history_id("other", meter) != key
     assert _history_id("local", _meter(pds_id="pds-2")) != key
@@ -1006,10 +1025,11 @@ def test_statistic_names_put_serial_after_local_id() -> None:
         "OCEA - local - Cold water consumption"
     )
     cold_meter = _meter(fluid="EauFroide")
+    assert cold_meter.device is not None
     assert _meter_metadata(
         "local", cold_meter, _meter_statistic_id("local", cold_meter)
     )["name"] == (
-        f"OCEA - local - {cold_meter.serial_number} - Cold water consumption"
+        f"OCEA - local - {cold_meter.device.serial_number} - Cold water consumption"
     )
     assert _dwelling_metadata(
         "local", "EauChaude", _dwelling_statistic_id("local", "EauChaude")
@@ -1017,14 +1037,22 @@ def test_statistic_names_put_serial_after_local_id() -> None:
         "OCEA - local - Warm water consumption"
     )
     meter = _meter(fluid="EauChaude")
+    assert meter.device is not None
+    assert meter.device.serial_number is not None
     assert _meter_metadata(
         "local", meter, _meter_statistic_id("local", meter)
     )["name"] == (
-        f"OCEA - local - {meter.serial_number} - Warm water consumption"
+        f"OCEA - local - {meter.device.serial_number} - Warm water consumption"
     )
-    assert meter.serial_number not in _dwelling_metadata(
+    assert meter.device.serial_number not in _dwelling_metadata(
         "local", "EauChaude", _dwelling_statistic_id("local", "EauChaude")
     )["name"]
+    without_device = OCEAMeter(pds=meter.pds)
+    assert _meter_metadata(
+        "local", without_device, _meter_statistic_id("local", without_device)
+    )["name"] == (
+        f"OCEA - local - {_history_id('local', without_device)[:8]} - Warm water consumption"
+    )
 
 
 @pytest.mark.usefixtures("real_recorder")
@@ -1159,7 +1187,7 @@ async def test_dwelling_changed_bound_limits_rechecks_and_preserves_recorded_val
         meter = _meter(installation)
         coordinator.async_set_updated_data(OCEAData(
             totals={},
-            meters={meter.identifier: _build_meter_data(
+            meters={meter.pds.id: _build_meter_data(
                 meter, {"unite": "m3", "consommations": []}
             )},
         ))
@@ -1336,7 +1364,7 @@ async def test_replaced_meter_bounds_requests_and_retains_recorder_rows(
         coordinator.async_set_updated_data(OCEAData(
             totals={},
             meters={
-                meter.identifier: OCEAMeterReading(meter=meter, value=None, latest_date=None)
+                meter.pds.id: OCEAMeterReading(meter=meter, value=None, latest_date=None)
                 for meter in meters
             },
         ))
@@ -1408,7 +1436,7 @@ async def test_history_rejects_response_before_requested_floor(
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
         totals={},
-        meters={meter.identifier: OCEAMeterReading(meter=meter, value=None, latest_date=None)},
+        meters={meter.pds.id: OCEAMeterReading(meter=meter, value=None, latest_date=None)},
     ))
     synchronizer = OCEAHistoryManager(
             hass, client, coordinator, entry.data[CONF_LOCAL_ID], entry.entry_id
@@ -1637,7 +1665,7 @@ async def test_old_history_recheck_uses_calendar_periods(hass: HomeAssistant) ->
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter, {"unite": "m3", "consommations": []}
                 )
             },
@@ -1727,7 +1755,7 @@ async def test_backfill_splits_a_range_rejected_for_size(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter, {"unite": "m3", "consommations": []}
                 )
             },
@@ -1798,7 +1826,7 @@ async def test_history_requests_respect_concurrency_limit(hass: HomeAssistant) -
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter, {"unite": "m3", "consommations": []}
                 )
                 for meter in meters
@@ -1924,7 +1952,7 @@ async def test_history_authentication_failure_starts_account_reauth(
     meter = _meter()
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
-        totals={}, meters={meter.identifier: OCEAMeterReading(meter, None, None)}
+        totals={}, meters={meter.pds.id: OCEAMeterReading(meter, None, None)}
     ))
     if stage == "discovery":
         client.get_resident.side_effect = OCEAAuthError("authentication failed")
@@ -1965,7 +1993,7 @@ async def test_partial_history_response_does_not_advance_cursor(hass: HomeAssist
     meter = _meter()
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
-        totals={}, meters={meter.identifier: OCEAMeterReading(meter, None, None)}
+        totals={}, meters={meter.pds.id: OCEAMeterReading(meter, None, None)}
     ))
     manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
     with (
@@ -2066,7 +2094,7 @@ async def test_history_global_validation_rejects_all_readings(
     meter = _meter()
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
-        totals={}, meters={meter.identifier: OCEAMeterReading(meter, None, None)}
+        totals={}, meters={meter.pds.id: OCEAMeterReading(meter, None, None)}
     ))
     manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
     with (
@@ -2119,7 +2147,7 @@ async def test_partial_history_retry_is_idempotent_and_series_are_independent(
     first, second = _meter(), _meter(pds_id="pds-2")
 
     async def get_consumption(local_id: str, pds_id: str, payload: object) -> OCEAConsumptionSeries:
-        if pds_id == first.identifier:
+        if pds_id == first.pds.id:
             return next(partial_responses)
         return OCEAConsumptionSeries.from_api({"unite": "m3", "consommations": []})
 
@@ -2127,7 +2155,7 @@ async def test_partial_history_retry_is_idempotent_and_series_are_independent(
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
         totals={},
-        meters={meter.identifier: OCEAMeterReading(meter, None, None) for meter in (first, second)},
+        meters={meter.pds.id: OCEAMeterReading(meter, None, None) for meter in (first, second)},
     ))
     manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
     now = datetime(2024, 3, 12, tzinfo=UTC)
@@ -2165,7 +2193,7 @@ async def test_partial_history_retry_is_idempotent_and_series_are_independent(
     assert first_period.retry_count == 0
     assert first_period.next_request is None
     requests = [call.args[2] for call in client.get_pds_consumption.call_args_list
-                if call.args[1] == first.identifier]
+                if call.args[1] == first.pds.id]
     assert len(requests) == 3 and requests[0] == requests[1] == requests[2]
     statistic_id = _meter_statistic_id("local", first)
     rows = await get_instance(hass).async_add_executor_job(
@@ -2797,7 +2825,7 @@ async def test_dwelling_period_key_ignores_meter_installation_changes(
         meter = _meter(installation)
         coordinator.async_set_updated_data(OCEAData(
             totals={},
-            meters={meter.identifier: OCEAMeterReading(meter, None, None)},
+            meters={meter.pds.id: OCEAMeterReading(meter, None, None)},
         ))
 
     with patch(
@@ -3234,7 +3262,7 @@ async def test_backfill_restart_and_correction_update_external_statistics(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": unit, "consommations": [{"date": "2024-03-01", "valeur": 0.3}]},
                 )
@@ -3275,8 +3303,9 @@ async def test_backfill_restart_and_correction_update_external_statistics(
     )
     assert metadata[statistic_id][1]["unit_class"] == unit_class
     assert metadata[statistic_id][1]["unit_of_measurement"] == ha_unit
+    assert meter.device is not None
     assert metadata[statistic_id][1]["name"] == (
-        f"OCEA - local - {meter.serial_number} - {display_label} consumption"
+        f"OCEA - local - {meter.device.serial_number} - {display_label} consumption"
     )
     rows = await get_instance(hass).async_add_executor_job(
         statistics_during_period,
@@ -3330,7 +3359,7 @@ async def test_failed_history_is_retried_without_blocking_recent_data(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]},
                 )
@@ -3377,7 +3406,7 @@ async def test_current_month_backfill_reuses_coordinator_readings(hass: HomeAssi
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]},
                 )
@@ -3430,7 +3459,7 @@ async def test_later_current_month_backfill_reuses_readings_without_overwriting_
     def set_readings(items: list[dict[str, object]]) -> None:
         coordinator.async_set_updated_data(OCEAData(
             totals={},
-            meters={meter.identifier: _build_meter_data(meter, {
+            meters={meter.pds.id: _build_meter_data(meter, {
                 "unite": "m3",
                 "consommations": items,
             })},
@@ -3506,7 +3535,7 @@ async def test_current_month_missing_days_still_request_history(hass: HomeAssist
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
         totals={},
-        meters={meter.identifier: _build_meter_data(meter, {
+        meters={meter.pds.id: _build_meter_data(meter, {
             "unite": "m3",
             "consommations": [{"date": "2024-03-10", "valeur": 0.3}],
         })},
@@ -3558,7 +3587,7 @@ async def test_current_readings_do_not_bypass_pending_history_retry(hass: HomeAs
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
         totals={},
-        meters={meter.identifier: OCEAMeterReading(meter, None, None)},
+        meters={meter.pds.id: OCEAMeterReading(meter, None, None)},
     ))
     manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
     with (
@@ -3575,7 +3604,7 @@ async def test_current_readings_do_not_bypass_pending_history_retry(hass: HomeAs
         await manager._async_sync()
         coordinator.async_set_updated_data(OCEAData(
             totals={},
-            meters={meter.identifier: _build_meter_data(meter, {
+            meters={meter.pds.id: _build_meter_data(meter, {
                 "unite": "m3",
                 "consommations": [
                     {"date": "2024-03-10", "valeur": 0.3},
@@ -3617,7 +3646,7 @@ async def test_new_month_readings_do_not_cover_previous_month(hass: HomeAssistan
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(OCEAData(
         totals={},
-        meters={meter.identifier: _build_meter_data(meter, {
+        meters={meter.pds.id: _build_meter_data(meter, {
             "unite": "m3",
             "consommations": [{"date": "2024-03-01", "valeur": 0.3}],
         })},
@@ -3673,7 +3702,7 @@ async def test_history_response_wins_over_stale_current_month_reading(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]},
                 )
@@ -3734,7 +3763,7 @@ async def test_invalid_cetc_data_does_not_advance_history(
     meter = _meter("2024-03-01", CETC_FLUID)
     coordinator = _coordinator(hass, client, entry)
     coordinator.async_set_updated_data(
-        OCEAData(totals={}, meters={meter.identifier: _build_meter_data(meter, response)})
+        OCEAData(totals={}, meters={meter.pds.id: _build_meter_data(meter, response)})
     )
     synchronizer = OCEAHistoryManager(
             hass, client, coordinator, entry.data[CONF_LOCAL_ID], entry.entry_id
@@ -3754,7 +3783,7 @@ async def test_invalid_cetc_data_does_not_advance_history(
         add.assert_not_called()
         coordinator.async_set_updated_data(OCEAData(
             totals={},
-            meters={meter.identifier: _build_meter_data(meter, {
+            meters={meter.pds.id: _build_meter_data(meter, {
                 "unite": "kWh",
                 "consommations": [{"date": "2024-03-10", "valeur": 2}],
             })},
@@ -3795,7 +3824,7 @@ async def test_distinct_pds_keep_water_and_energy_histories_separate(
             meter_ids.add(_meter_statistic_id("local", meter))
             coordinator.async_set_updated_data(OCEAData(
                 totals={},
-                meters={meter.identifier: _build_meter_data(meter, {
+                meters={meter.pds.id: _build_meter_data(meter, {
                     "unite": unit,
                     "consommations": [{"date": "2024-03-10", "valeur": value}],
                 })},
@@ -3810,7 +3839,10 @@ async def test_distinct_pds_keep_water_and_energy_histories_separate(
     ]
 
 
-async def test_invalid_meter_does_not_block_other_meters(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize("with_device", [False, True])
+async def test_invalid_meter_does_not_block_other_meters(
+    hass: HomeAssistant, with_device: bool,
+) -> None:
     """A missing installation date must not prevent other PDS from syncing."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
     entry.add_to_hass(hass)
@@ -3820,12 +3852,14 @@ async def test_invalid_meter_does_not_block_other_meters(hass: HomeAssistant) ->
         "occupations": [{"logementId": "local", "dateDebut": "2024-03-01T00:00:00Z", "dateFin": None}]
     })
     bad_meter = _meter(None, CETC_FLUID)
+    if not with_device:
+        bad_meter = OCEAMeter(pds=bad_meter.pds)
     good_meter = OCEAMeter.from_api(
-        {"id": "pds-2", "fluide": "EauChaude"},
-        {"pdsId": "pds-2", "datePose": "2024-03-01"},
+        {"id": "pds-2", "code": "pds-2", "fluide": "EauChaude"},
+        {"id": "device-pds-2", "pdsId": "pds-2", "datePose": "2024-03-01"},
     )
     readings = {
-        meter.identifier: _build_meter_data(
+        meter.pds.id: _build_meter_data(
             meter, {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]}
         )
         for meter in (bad_meter, good_meter)
@@ -3881,7 +3915,7 @@ async def test_missing_cache_reuses_existing_statistics_series(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]},
                 )
@@ -3936,12 +3970,16 @@ async def test_reinstall_restores_separate_dwelling_and_meter_statistics(
         ]
     })
     client.get_pds.side_effect = lambda local_id: [
-        OCEAPdsData.from_api({"id": pds_id, "fluide": CETC_FLUID})
+        OCEAPdsData.from_api({"id": pds_id, "code": pds_id, "fluide": CETC_FLUID})
         for pds_id in (("shared", "second") if local_id == "local-a" else ("shared",))
     ]
-    client.get_appareils.side_effect = lambda payload: [
-        OCEADeviceData.from_api({"pdsId": pds_id, "datePose": "2024-01-01"})
-        for pds_id in payload["pdsIds"]
+    client.get_appareils.side_effect = lambda local_id: [
+        OCEADeviceData.from_api({
+            "id": f"device-{pds_id}",
+            "pdsId": pds_id,
+            "datePose": "2024-01-01",
+        })
+        for pds_id in (("shared", "second") if local_id == "local-a" else ("shared",))
     ]
     client.get_consumptions.return_value = []
     client.get_dwelling_fluids.return_value = [CETC_FLUID]
@@ -4117,7 +4155,7 @@ async def test_multi_occupation_sync_persists_and_skips_vacancy(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: OCEAMeterReading(meter=meter, value=None, latest_date=None)
+                meter.pds.id: OCEAMeterReading(meter=meter, value=None, latest_date=None)
             },
         )
     )
@@ -4197,7 +4235,7 @@ async def test_multi_occupation_error_does_not_block_second_period(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: OCEAMeterReading(meter=meter, value=None, latest_date=None)
+                meter.pds.id: OCEAMeterReading(meter=meter, value=None, latest_date=None)
             },
         )
     )
@@ -4554,7 +4592,7 @@ async def test_invalid_cache_rebuilds_without_changing_statistic_id(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]},
                 )
@@ -4595,7 +4633,7 @@ async def test_backfill_progress_advances_across_restart_without_five_hour_gate(
         OCEAData(
             totals={},
             meters={
-                meter.identifier: _build_meter_data(
+                meter.pds.id: _build_meter_data(
                     meter,
                     {"unite": "m3", "consommations": [{"date": "2024-03-10", "valeur": 0.3}]},
                 )

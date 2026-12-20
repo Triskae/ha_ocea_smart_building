@@ -8,6 +8,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -16,8 +17,8 @@ from .const import PDS_FLUID_METADATA
 from .coordinator import OCEAConfigEntry, OCEADataUpdateCoordinator
 from .entity import (
     OCEAMeterEntity,
-    meter_device_info,
     meter_entity_unique_id,
+    pds_device_info,
 )
 from .ocea import OCEAMeter
 
@@ -65,7 +66,7 @@ async def async_setup_entry(
             config_subentry_id=dwelling.subentry_id,
         )
 
-        leak_entity_keys = {entity._meter.identifier for entity in entities}
+        leak_entity_keys = {entity._meter.pds.id for entity in entities}
 
         def _add_leak_listener(
             dwelling_coordinator: OCEADataUpdateCoordinator,
@@ -77,8 +78,12 @@ async def async_setup_entry(
             def _async_add_new_leak_entities() -> None:
                 """Add leak entities when OCEA starts reporting an estimate."""
                 new_entities: list[OCEAMeterSensor] = []
-                if dwelling_coordinator.data is None:
+                if (
+                    config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+                    or dwelling_coordinator.data is None
+                ):
                     return
+                existing_keys.intersection_update(dwelling_coordinator.data.meters)
                 for reading in dwelling_coordinator.data.meters.values():
                     if (
                         not PDS_FLUID_METADATA[
@@ -88,9 +93,9 @@ async def async_setup_entry(
                     ):
                         continue
                     meter = reading.meter
-                    if meter.identifier in existing_keys:
+                    if meter.pds.id in existing_keys:
                         continue
-                    existing_keys.add(meter.identifier)
+                    existing_keys.add(meter.pds.id)
                     new_entities.append(
                         OCEAMeterSensor(
                             coordinator=dwelling_coordinator,
@@ -111,7 +116,10 @@ async def async_setup_entry(
         config_entry.async_on_unload(
             coordinator.async_add_listener(
                 _add_leak_listener(
-                    coordinator, local_id, dwelling.subentry_id, leak_entity_keys
+                    coordinator,
+                    local_id,
+                    dwelling.subentry_id,
+                    leak_entity_keys,
                 )
             )
         )
@@ -135,7 +143,7 @@ class OCEAMeterSensor(OCEAMeterEntity, SensorEntity):
         self._attr_unique_id = meter_entity_unique_id(
             local_id, meter, description.key
         )
-        self._attr_device_info = meter_device_info(local_id, meter)
+        self._attr_device_info = pds_device_info(meter.pds)
 
     @property
     def native_value(self) -> float | None:

@@ -225,6 +225,23 @@ def test_fixture_directions_match_inventory(reference):
         validate_fixture_observations(inventory, manifest)
 
 
+def test_correlated_device_fixtures_use_endpoint_specific_pds_references():
+    """Keep the observed GET and POST PDS references distinct."""
+    fixtures = API / "fixtures"
+    pds = json.loads((fixtures / "pds/correlated-list-response.json").read_text())[0]
+    dwelling_device = json.loads(
+        (fixtures / "devices/dwelling-list-response.json").read_text()
+    )[0]
+    pds_device = json.loads(
+        (fixtures / "devices/pds-correlated-response.json").read_text()
+    )[0]
+
+    assert dwelling_device["id"] == pds_device["id"]
+    assert dwelling_device["pdsId"] == pds["code"]
+    assert pds_device["pdsId"] == pds["id"]
+    assert pds["id"] != pds["code"]
+
+
 def test_client_coverage_is_sorted_by_operation_id(reference):
     """Keep the coverage inventory easy to scan."""
     _, coverage, _ = reference
@@ -835,15 +852,15 @@ def test_observed_field_schema_and_parser_behavior(reference, group, key, value)
                 "local": {"id": "local", "adresse": {key: value}}
             })
         elif group == "pds":
-            OCEAPds.from_api({"id": "PDS_LIST_REDACTED", key: value})
+            OCEAPds.from_api({"id": "PDS_LIST_REDACTED", "code": "code", key: value})
         else:
             pds_id = (
                 value if key == "pdsId" and isinstance(value, str) and value.strip()
                 else "PDS_DEVICE_REDACTED"
             )
             OCEAMeter.from_api(
-                {"id": pds_id},
-                {"pdsId": "PDS_DEVICE_REDACTED", key: value},
+                {"id": "PDS_DEVICE_REDACTED", "code": pds_id},
+                {"id": "device", "pdsId": "PDS_DEVICE_REDACTED", "datePose": "2024-01-01", key: value},
             )
     except OCEAApiError:
         valid_python = False

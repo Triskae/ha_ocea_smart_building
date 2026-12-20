@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from types import MappingProxyType
 
 from aiohttp import ClientError, CookieJar
-from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
@@ -19,6 +19,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import translation
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_call_later
 
@@ -37,6 +38,7 @@ from .coordinator import (
     OCEADataUpdateCoordinator,
     OCEADwellingRuntime,
 )
+from .entity import register_meter_devices
 from .history import OCEAHistoryManager, history_storage_key, history_store
 from .ocea import (
     OCEAApiClient,
@@ -180,6 +182,13 @@ async def _async_reconcile_history_caches(hass: HomeAssistant, entry: ConfigEntr
     }
     removed_ids = known_ids - current_ids
     if removed_ids:
+        runtime = getattr(entry, "runtime_data", None)
+        if runtime is not None:
+            await asyncio.gather(*(
+                dwelling.coordinator.async_stop()
+                for dwelling in runtime.dwellings.values()
+                if dwelling.local_id in removed_ids
+            ))
         for local_id in removed_ids:
             if _dwelling_used_by_other_entry(hass, entry, local_id):
                 continue
@@ -296,6 +305,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         entry.add_update_listener(_async_update_listener)
 
     async def stop_runtime() -> None:
+        await asyncio.gather(
+            *(dwelling.coordinator.async_stop() for dwelling in dwellings.values())
+        )
         errors = await asyncio.gather(
             *(dwelling.history.async_stop() for dwelling in dwellings.values()),
             return_exceptions=True,
@@ -384,7 +396,44 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
         if entry.subentries and not initialized and temporary_failure:
             raise ConfigEntryNotReady("No OCEA dwelling could be initialized")
         entry.runtime_data = OCEAAccountRuntime(session, client, dwellings, known_dwellings)
+        if dwellings:
+            await translation.async_get_translations(hass, hass.config.language, "device", {DOMAIN})
+        for dwelling in dwellings.values():
+            coordinator = dwelling.coordinator
+
+            @callback
+            def sync_devices(
+                dwelling: OCEADwellingRuntime = dwelling,
+            ) -> None:
+                coordinator = dwelling.coordinator
+                if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS or coordinator.data is None:
+                    return
+                register_meter_devices(
+                    hass, entry.entry_id, dwelling.subentry_id, dwelling.local_id,
+                    {pds_id: reading.meter for pds_id, reading in coordinator.data.meters.items()},
+                    preserve_existing_parent=not coordinator.device_data_available,
+                    uncertain_pds_ids=coordinator.uncertain_device_pds_ids,
+                    physical_devices=coordinator.physical_devices,
+                    independent_device_inventory=coordinator.independent_device_inventory,
+                )
+                if entry.state is ConfigEntryState.LOADED:
+                    hass.async_create_task(
+                        coordinator.async_cleanup_missing_pds(dwelling.subentry_id)
+                    )
+                    hass.async_create_task(
+                        coordinator.async_cleanup_missing_devices(dwelling.subentry_id)
+                    )
+
+            sync_devices()
+            entry.async_on_unload(coordinator.async_add_listener(sync_devices))
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        for dwelling in dwellings.values():
+            await dwelling.coordinator.async_cleanup_missing_pds(
+                dwelling.subentry_id, during_setup=True
+            )
+            await dwelling.coordinator.async_cleanup_missing_devices(
+                dwelling.subentry_id, during_setup=True
+            )
         for dwelling in dwellings.values():
             dwelling.history.async_start()
         entry.async_on_unload(stop_runtime)
@@ -409,6 +458,52 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
 async def async_unload_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool:
     """Unload all dwelling entities."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: OCEAConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Allow explicit removal only for an absent PDS or obsolete physical meter."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    subentries = device.config_entries_subentries.get(entry.entry_id, set())
+    if len(subentries) != 1:
+        return False
+    dwelling = entry.runtime_data.dwellings.get(next(iter(subentries)))
+    if dwelling is None:
+        return False
+    identifiers = [identifier for domain, identifier in device.identifiers if domain == DOMAIN]
+    if len(identifiers) != 1:
+        return False
+    registry = dr.async_get(hass)
+
+    @callback
+    def can_remove() -> bool:
+        current = registry.async_get(device.id)
+        return (
+            current is not None
+            and current.config_entries_subentries.get(entry.entry_id) == subentries
+            and not any(
+                other.via_device_id == device.id for other in registry.devices.values()
+            )
+        )
+
+    identifier = identifiers[0]
+    if identifier.startswith("pds_"):
+        return await dwelling.coordinator.async_remove_missing_pds(
+            identifier.removeprefix("pds_"), can_remove
+        )
+    if identifier.startswith("device_"):
+        device_id = identifier.removeprefix("device_")
+        if not await dwelling.coordinator.async_is_obsolete_device(device_id):
+            return False
+        return can_remove() and all(
+            meter.meter.device is None or meter.meter.device.id != device_id
+            for runtime in entry.runtime_data.dwellings.values()
+            if runtime.coordinator.data is not None
+            for meter in runtime.coordinator.data.meters.values()
+        )
+    return False
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

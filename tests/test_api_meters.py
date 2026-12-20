@@ -33,8 +33,8 @@ FIXTURES = Path(__file__).parents[1] / "docs" / "api" / "fixtures"
 @pytest.mark.parametrize(
     ("method", "path", "payload", "result"),
     [
-        ("pds", "/api/v1/local/local-123/pds", None, [{"id": "pds-1"}]),
-        ("appareils", "/api/v1/local/appareils", {"pdsIds": ["pds-1"]}, []),
+        ("pds", "/api/v1/local/local-123/pds", None, [{"id": "pds-1", "code": "code-1"}]),
+        ("appareils", "/api/v1/local/local-123/appareils", None, []),
         (
             "consumption",
             "/api/v1/local/local-123/pds/pds-1/conso",
@@ -109,7 +109,7 @@ async def test_meter_endpoints(aiohttp_server, monkeypatch, method, path, payloa
         if method == "pds":
             actual = await client.get_pds("local-123")
         elif method == "appareils":
-            actual = await client.get_appareils(payload)
+            actual = await client.get_appareils("local-123")
         else:
             actual = await client.get_pds_consumption("local-123", "pds-1", payload)
     assert ([item.raw for item in actual] if isinstance(actual, list) else actual.raw) == result
@@ -190,12 +190,7 @@ async def test_consumption_endpoint_tolerates_unknown_and_invalid_readings(
         (
             "pds",
             "/api/v1/local/local-123/pds",
-            [{"id": "pds-1", "fluide": "Cetc", "fce": "invalid"}],
-        ),
-        (
-            "appareils",
-            "/api/v1/local/appareils",
-            [{"pdsId": "pds-1", "fc": True}],
+            [{"id": "pds-1", "code": "code-1", "fluide": "Cetc", "fce": "invalid"}],
         ),
     ],
 )
@@ -219,7 +214,7 @@ async def test_metadata_endpoints_retain_unvalidated_fields(
         if method == "pds":
             actual = await client.get_pds("local-123")
         else:
-            actual = await client.get_appareils({"pdsIds": ["pds-1"]})
+            actual = await client.get_appareils("local-123")
     assert [item.raw for item in actual] == response
 
 
@@ -303,6 +298,7 @@ async def test_one_client_targets_explicit_encoded_identifiers(aiohttp_server, m
         client._auth._access_token = "placeholder"
         await client.get_consumptions("local/one")
         await client.get_pds("local two")
+        await client.get_appareils("local/one")
         await client.get_pds_consumption(
             "local/one", "pds/?", {"debut": "start", "fin": "end", "granularity": "Day"}
         )
@@ -310,6 +306,7 @@ async def test_one_client_targets_explicit_encoded_identifiers(aiohttp_server, m
     assert paths == [
         "/api/v1/local/local%2Fone/dashboard/consos",
         "/api/v1/local/local%20two/pds",
+        "/api/v1/local/local%2Fone/appareils",
         "/api/v1/local/local%2Fone/pds/pds%2F%3F/conso",
     ]
 
@@ -356,7 +353,7 @@ async def test_invalid_known_fields_are_rejected(aiohttp_server, monkeypatch, me
         elif method == "pds":
             assert await client.get_pds("local") == []
         elif method == "devices":
-            assert await client.get_appareils({"pdsIds": []}) == []
+            assert await client.get_appareils("local") == []
         else:
             with pytest.raises(OCEAApiError):
                 await client.get_pds_consumption(
@@ -471,8 +468,8 @@ async def test_debug_reports_safe_formats_without_logging_values(caplog):
     ("method", "response"),
     [
         ("dashboard", [{"fluide": "EauFroide", "valeur": "2,5", "extra": "private"}]),
-        ("pds", [{"id": "pds-1", "fluide": None, "fce": "unused"}]),
-        ("devices", [{"pdsId": "pds-1", "numeroSerie": {"unused": "value"}}]),
+        ("pds", [{"id": "pds-1", "code": "code-1", "fluide": None, "fce": "unused"}]),
+        ("devices", [{"id": "device-1", "pdsId": "code-1", "datePose": "2024-01-01", "numeroSerie": "SERIAL-1", "extra": "private"}]),
         ("consumption", {"unite": None, "consommations": [{"extra": "private"}]}),
     ],
 )
@@ -498,7 +495,7 @@ async def test_unknown_fields_and_optional_values_are_retained(
         elif method == "pds":
             result = await client.get_pds("local")
         elif method == "devices":
-            result = await client.get_appareils({"pdsIds": []})
+            result = await client.get_appareils("local")
         else:
             result = await client.get_pds_consumption(
                 "local", "pds", {"debut": "start", "fin": "end", "granularity": "Day"}
@@ -629,16 +626,14 @@ async def test_invalid_leak_estimate_is_isolated_for_all_types(
     ("method", "fixture", "invalid"),
     [
         ("pds", "pds/list-response.json", {"id": None}),
-        ("appareils", "devices/pds-lookup-response.json", {"id": None, "pdsId": None}),
-        ("appareils", "devices/pds-lookup-response.json", {"pdsId": 123}),
+        ("appareils", "devices/dwelling-list-response.json", {"id": None, "pdsId": None}),
+        ("appareils", "devices/dwelling-list-response.json", {"id": "device", "pdsId": 123, "datePose": "2024-01-01"}),
     ],
 )
 async def test_invalid_list_item_does_not_hide_observed_item(
     aiohttp_server, monkeypatch, caplog, method, fixture, invalid
 ):
     observed = json.loads((FIXTURES / fixture).read_text())
-    if method == "appareils":
-        observed.append({"id": None, "pdsId": "pds"})
 
     async def handler(request):
         return web.json_response([invalid, None, *observed])
@@ -656,10 +651,91 @@ async def test_invalid_list_item_does_not_hide_observed_item(
         result = (
             await client.get_pds("local")
             if method == "pds"
-            else await client.get_appareils({"pdsIds": []})
+            else await client.get_appareils("local")
         )
     assert [item.raw for item in result] == observed
     assert "Ignoring an invalid OCEA" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("kind", "invalid"),
+    [
+        ("pds", {"id": "pds", "code": None}),
+        ("pds", {"id": "pds", "code": "  "}),
+        ("pds", {"id": "invalid-pds", "code": "invalid-code", "fluide": 1}),
+        ("devices", {"id": "device", "pdsId": "code", "datePose": "private-invalid-date"}),
+        ("devices", {"id": None, "pdsId": "code", "datePose": "2024-01-01"}),
+        ("devices", {"id": "device", "pdsId": 123, "datePose": "2024-01-01"}),
+    ],
+)
+async def test_invalid_identifiers_and_dates_are_isolated(
+    aiohttp_server, monkeypatch, caplog, kind, invalid
+):
+    """Reject malformed objects individually without logging their content."""
+    valid = (
+        {"id": "pds", "code": "code"}
+        if kind == "pds"
+        else {"id": "device", "pdsId": "code", "datePose": "2024-01-01"}
+    )
+
+    async def handler(request):
+        return web.json_response([invalid, valid])
+
+    app = web.Application()
+    app.router.add_get("/api/{path:.*}", handler)
+    server = await aiohttp_server(app)
+    monkeypatch.setattr(
+        "custom_components.ocea_smart_building.ocea.client.API_BASE",
+        str(server.make_url("/")).rstrip("/"),
+    )
+    async with aiohttp.ClientSession() as session:
+        client = OCEAApiClient("synthetic", "placeholder", user_agent=UA, session=session)
+        client._auth._access_token = "placeholder"
+        result = await (client.get_pds("local") if kind == "pds" else client.get_appareils("local"))
+    assert [item.raw for item in result] == [valid]
+    assert "Ignoring an invalid OCEA" in caplog.text
+    assert "private-invalid-date" not in caplog.text
+    if kind == "pds":
+        if invalid.get("code") == "invalid-code":
+            assert result.incomplete_ids == {"invalid-pds"}
+            assert result.incomplete_codes == {"invalid-code"}
+            assert not result.unknown_incomplete
+        else:
+            assert result.unknown_incomplete
+    else:
+        assert result.rejected_device_ids == ({"device"} if invalid["id"] else set())
+        if isinstance(invalid.get("pdsId"), str):
+            assert result.incomplete_codes == {"code"}
+            assert not result.unknown_incomplete
+        else:
+            assert result.unknown_incomplete
+
+
+@pytest.mark.parametrize("date_fields", [{}, {"datePose": None}])
+async def test_device_endpoint_accepts_unknown_installation_date(
+    aiohttp_server, monkeypatch, date_fields,
+):
+    """A missing date is valid at the API boundary, not just in domain models."""
+    device = {"id": "device", "pdsId": "code", "numeroSerie": "SERIAL", "fc": 1.25, **date_fields}
+
+    async def handler(request):
+        return web.json_response([device])
+
+    app = web.Application()
+    app.router.add_get("/api/{path:.*}", handler)
+    server = await aiohttp_server(app)
+    monkeypatch.setattr(
+        "custom_components.ocea_smart_building.ocea.client.API_BASE",
+        str(server.make_url("/")).rstrip("/"),
+    )
+    async with aiohttp.ClientSession() as session:
+        client = OCEAApiClient("synthetic", "placeholder", user_agent=UA, session=session)
+        client._auth._access_token = "placeholder"
+        result = await client.get_appareils("local")
+    assert len(result) == 1
+    assert result[0].installation_day is None
+    assert result[0].raw == device
+    assert not result.incomplete_codes and not result.unknown_incomplete
 
 
 async def test_invalid_reading_is_isolated_and_marks_series_incomplete(
