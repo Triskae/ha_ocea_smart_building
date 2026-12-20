@@ -4645,3 +4645,196 @@ def test_manager_uses_injected_local_id_and_storage_key(hass: HomeAssistant) -> 
     )
     assert manager.local_id == "injected"
     assert manager.store.key == f"{DOMAIN}_history.custom-key"
+
+
+async def test_recent_history_correction_replaces_cached_value(hass: HomeAssistant) -> None:
+    """A corrected API recheck replaces a recent cached value and publishes it."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    meter = _meter("2024-03-01")
+    key = _meter_statistic_id("local", meter)
+    period = OccupationPeriod(date(2024, 3, 1), None)
+    period_key = _occupation_period_key(period)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api({
+        "unite": "m3",
+        "consommations": [{"date": "2024-03-10", "valeur": 0.5}],
+    })
+    coordinator = _coordinator(hass, client, entry)
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    manager._generation = "generation"
+    manager._histories = {
+        key: MeterHistory(
+            start=date(2024, 3, 1),
+            days={date(2024, 3, 10): Decimal("0.1")},
+            periods={
+                period_key: MeterPeriodHistory(
+                    start=date(2024, 3, 1),
+                    end=None,
+                    cursor=date(2024, 3, 12),
+                    recheck_cursor=date(2024, 3, 1),
+                    last_recent_recheck=date(2024, 3, 10),
+                )
+            },
+        )
+    }
+
+    await manager._async_sync_series_period(
+        "EauFroide",
+        period,
+        date(2024, 3, 11),
+        datetime(2024, 3, 12, tzinfo=UTC),
+        OCEAMeterReading(meter, None, None),
+        key,
+    )
+
+    assert manager._histories[key].days[date(2024, 3, 10)] == Decimal("0.5")
+
+
+async def test_old_history_correction_replaces_cached_value(hass: HomeAssistant) -> None:
+    """A due weekly recheck replaces an old cached value."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    meter = _meter("2024-01-01")
+    key = _meter_statistic_id("local", meter)
+    period = OccupationPeriod(date(2024, 1, 1), None)
+    period_key = _occupation_period_key(period)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api({
+        "unite": "m3",
+        "consommations": [{"date": "2024-01-10", "valeur": 0.8}],
+    })
+    coordinator = _coordinator(hass, client, entry)
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    manager._generation = "generation"
+    manager._histories = {
+        key: MeterHistory(
+            start=date(2024, 1, 1),
+            days={date(2024, 1, 10): Decimal("0.2")},
+            periods={
+                period_key: MeterPeriodHistory(
+                    start=date(2024, 1, 1),
+                    end=None,
+                    cursor=date(2024, 3, 12),
+                    recheck_cursor=date(2024, 1, 1),
+                    last_old_recheck=date(2024, 3, 1),
+                    request_floor=date(2024, 1, 1),
+                )
+            },
+        )
+    }
+
+    await manager._async_sync_series_period(
+        "EauFroide",
+        period,
+        date(2024, 3, 11),
+        datetime(2024, 3, 12, tzinfo=UTC),
+        OCEAMeterReading(meter, None, None),
+        key,
+    )
+
+    assert manager._histories[key].days[date(2024, 1, 10)] == Decimal("0.8")
+
+
+async def test_coordinator_reuse_preserves_corrected_cached_value(hass: HomeAssistant) -> None:
+    """Coordinator reuse fills gaps without overwriting a corrected cached value."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    meter = _meter("2024-03-01")
+    key = _meter_statistic_id("local", meter)
+    period = OccupationPeriod(date(2024, 3, 1), None)
+    period_key = _occupation_period_key(period)
+    client = AsyncMock(spec=OCEAApiClient)
+    coordinator = _coordinator(hass, client, entry)
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    manager._generation = "generation"
+    manager._histories = {
+        key: MeterHistory(
+            start=date(2024, 3, 1),
+            days={date(2024, 3, 10): Decimal("0.5")},
+            periods={
+                period_key: MeterPeriodHistory(
+                    start=date(2024, 3, 1),
+                    end=None,
+                    cursor=date(2024, 3, 10),
+                    recheck_cursor=date(2024, 3, 10),
+                    last_recent_recheck=date(2024, 3, 11),
+                )
+            },
+        )
+    }
+    reading = _build_meter_data(meter, {
+        "unite": "m3",
+        "consommations": [
+            {"date": "2024-03-10", "valeur": 0.3},
+            {"date": "2024-03-11", "valeur": 0.4},
+        ],
+    })
+
+    await manager._async_sync_series_period(
+        "EauFroide",
+        period,
+        date(2024, 3, 11),
+        datetime(2024, 3, 12, tzinfo=UTC),
+        reading,
+        key,
+    )
+
+    client.get_pds_consumption.assert_not_awaited()
+    assert manager._histories[key].days[date(2024, 3, 10)] == Decimal("0.5")
+    assert manager._histories[key].days[date(2024, 3, 11)] == Decimal("0.4")
+
+
+async def test_incomplete_history_response_preserves_missing_cached_values(
+    hass: HomeAssistant,
+) -> None:
+    """An incomplete response keeps absent and invalid historical values."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local"})
+    entry.add_to_hass(hass)
+    meter = _meter("2024-03-01")
+    key = _meter_statistic_id("local", meter)
+    period = OccupationPeriod(date(2024, 3, 1), None)
+    period_key = _occupation_period_key(period)
+    client = AsyncMock(spec=OCEAApiClient)
+    client.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api({
+        "unite": "m3",
+        "consommations": [
+            {"date": "2024-03-10", "valeur": 0.5},
+            {"date": "2024-03-11", "valeur": "invalid"},
+        ],
+    })
+    coordinator = _coordinator(hass, client, entry)
+    manager = OCEAHistoryManager(hass, client, coordinator, "local", entry.entry_id)
+    manager._generation = "generation"
+    manager._histories = {
+        key: MeterHistory(
+            start=date(2024, 3, 1),
+            days={
+                date(2024, 3, 10): Decimal("0.1"),
+                date(2024, 3, 11): Decimal("0.2"),
+                date(2024, 3, 12): Decimal("0.3"),
+            },
+            periods={
+                period_key: MeterPeriodHistory(
+                    start=date(2024, 3, 1),
+                    end=None,
+                    cursor=date(2024, 3, 1),
+                    recheck_cursor=date(2024, 3, 1),
+                )
+            },
+        )
+    }
+
+    await manager._async_sync_series_period(
+        "EauFroide",
+        period,
+        date(2024, 3, 11),
+        datetime(2024, 3, 12, tzinfo=UTC),
+        OCEAMeterReading(meter, None, None),
+        key,
+    )
+
+    history = manager._histories[key]
+    assert history.days[date(2024, 3, 10)] == Decimal("0.5")
+    assert history.days[date(2024, 3, 11)] == Decimal("0.2")
+    assert history.days[date(2024, 3, 12)] == Decimal("0.3")

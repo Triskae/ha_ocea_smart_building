@@ -1308,8 +1308,8 @@ class OCEAHistoryManager:
         )
         if current_items is not None and period_previous.cursor <= effective_end:
             for item in current_items:
-                if start <= item.day <= effective_end:
-                    previous.days.setdefault(item.day, item.value)
+                if start <= item.day <= effective_end and item.day not in previous.days:
+                    previous.days[item.day] = item.value
 
         current_days = {item.day for item in current_items or ()}
         reuse_current_month = (
