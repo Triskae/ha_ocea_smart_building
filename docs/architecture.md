@@ -221,9 +221,15 @@ not depend on the config-entry ID, cache generation, history start date, device
 serial number or timezone. The private Store uses a hash of the dwelling ID in its storage key and indexes
 each series' progress and daily values by its full statistic ID. This keeps
 cache identity stable when config entries are reorganized without placing a
-resident identifier in the Store key. Dwelling water and CETC history requests start at the later of
-the active occupation and the earliest valid installation date among the
-discovered meters of that fluid.
+resident identifier in the Store key. For each occupation, dwelling water and
+CETC history requests start at the later of its start and the earliest valid
+installation date among the discovered meters of that fluid. Requests respect
+inclusive occupation ends and skip future occupations. Invalid dates or
+overlapping occupations prevent history synchronization until discovery succeeds
+with valid periods. Within each dwelling's series, the progress key hashes the
+occupation's original start date, independently of its end date and the
+selected meter's installation date. When the end becomes known, progress is
+retained and pending requests are limited to the updated occupation bounds.
 The coordinator retains one selected device per PDS, so other devices returned
 for the same PDS are not considered. Missing or invalid installation dates are
 warned about; with partially valid dates the minimum of those dates is used, which
@@ -250,10 +256,10 @@ stored `chunk_days` value of 90 is treated as uncapped, even if it originally
 resulted from an HTTP 413 response. Concurrent history
 requests are capped at three per manager, while the shared API client also
 limits concurrent API requests across all dwellings. API and network errors during history
-requests leave the series cursor in place and use a persisted exponential retry
-delay. Authentication failures and failures during resident or fluid discovery
-use a global exponential retry delay held in memory. A failed series does not
-block the others.
+requests leave the period's cursor in place and use a persisted exponential retry
+delay, including the failed range and recheck type. Authentication failures and
+failures during resident or fluid discovery use a global exponential retry delay
+held in memory. A failed series does not block the others.
 
 Unexpected synchronization errors are logged by exception type without their
 details. If a series fails unexpectedly, the worker waits for the other
@@ -263,10 +269,11 @@ also results in a 60-second delay. During entry unload, `async_stop()` awaits
 worker cancellation before the session is detached.
 The manager requests history only through the last completed day in its
 `Europe/Paris` calendar.
-Once a series catches up, it checks a three-day overlap daily and revisits older
-periods weekly using the same annual boundaries to find late corrections. When
-OCEA returns a changed daily value, the manager recalculates and republishes
-cumulative sums from the first changed day onward. A missing date is not
+Once an occupation catches up, active periods check a three-day overlap daily.
+Older periods, including ended occupations, are revisited weekly using the same
+annual boundaries to find late corrections. When OCEA returns a changed daily
+value, the manager recalculates and republishes cumulative sums and affected
+initial Recorder rows from the first changed day onward. A missing date is not
 synthesized as zero or interpreted as a deletion. The API's maximum supported
 period remains an empirical limit. Requests currently encode each inclusive
 integration-side period with a midnight UTC start and a `23:59:59.999Z` end.

@@ -516,13 +516,19 @@ class OCEAResident:
         for raw in cast(list[object], raw_occupations):
             try:
                 if not isinstance(raw, dict):
-                    raise OCEADataError("Invalid occupation response")
+                    raise OCEADataError("Invalid occupation shape")
                 occupation = cast(dict[str, object], raw)
-                local_id = _required_identifier(occupation, "logementId", "dwelling identifier")
-            except OCEADataError:
-                _LOGGER.warning("Ignoring an invalid OCEA occupation")
-                continue
-            dwellings.setdefault(local_id, []).append(OCEAOccupation.from_api(occupation))
+                local_id = _required_identifier(
+                    occupation, "logementId", "dwelling identifier"
+                )
+                dwellings.setdefault(local_id, []).append(
+                    OCEAOccupation.from_api(occupation)
+                )
+            except OCEADataError as err:
+                _LOGGER.warning(
+                    "Ignoring invalid OCEA occupation: %s",
+                    err,
+                )
         return cls(
             name=name,
             dwellings=tuple(
