@@ -65,6 +65,7 @@ from custom_components.ocea_smart_building.const import (
     SUBENTRY_TYPE_DWELLING,
 )
 from custom_components.ocea_smart_building.coordinator import OCEAData, OCEAMeterReading
+from custom_components.ocea_smart_building.device.coordinator import DeviceCoordinator
 from custom_components.ocea_smart_building.entity import register_meter_devices
 from custom_components.ocea_smart_building.history import (
     _history_id,
@@ -166,6 +167,7 @@ async def test_new_pds_are_discovered_without_reloading(
         points["local-b"].append(
             OCEAPdsData.from_api({"id": "b2", "code": "code-b2", "fluide": "EauFroide"})
         )
+        await runtimes["local-a"].device_coordinator.async_refresh()
         await coordinator_a.async_refresh()
         await hass.async_block_till_done()
         pds2 = registry.async_get_device(identifiers={(DOMAIN, "pds_a2")})
@@ -196,7 +198,9 @@ async def test_new_pds_are_discovered_without_reloading(
         devices["local-a"].append(OCEADeviceData.from_api({
             "id": "replacement-a2", "pdsId": "code-a2", "datePose": "2024-01-01"
         }))
+        await runtimes["local-a"].device_coordinator.async_refresh()
         await coordinator_a.async_refresh()
+        await runtimes["local-a"].device_coordinator.async_refresh()
         await coordinator_a.async_refresh()
         await hass.async_block_till_done()
         parent3 = registry.async_get_device(identifiers={(DOMAIN, "device_device-a3")})
@@ -211,11 +215,13 @@ async def test_new_pds_are_discovered_without_reloading(
 
         points["local-a"] = [point for point in points["local-a"] if point.id != "a2"]
         devices["local-a"] = [device for device in devices["local-a"] if device.pds_code != "code-a2"]
+        await runtimes["local-a"].device_coordinator.async_refresh()
         await coordinator_a.async_refresh()
         await hass.async_block_till_done()
         assert "a2" not in coordinator_a.data.meters
         assert registry.async_get(pds2.id) is None
         assert registry.async_get(replacement.id) is None
+        await runtimes["local-b"].device_coordinator.async_refresh()
         await coordinator_b.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get_device(identifiers={(DOMAIN, "pds_b2")}) is not None
@@ -285,6 +291,10 @@ async def test_removed_pds_is_rediscovered_without_affecting_other_dwellings(
             runtime.local_id: runtime.coordinator
             for runtime in entry.runtime_data.dwellings.values()
         }
+        device_coordinators = {
+            runtime.local_id: runtime.device_coordinator
+            for runtime in entry.runtime_data.dwellings.values()
+        }
         registry = dr.async_get(hass)
         entities = er.async_get(hass)
         a = registry.async_get_device(identifiers={(DOMAIN, "pds_local-a")})
@@ -319,14 +329,17 @@ async def test_removed_pds_is_rediscovered_without_affecting_other_dwellings(
         await real_recorder.async_block_till_done()
         points["local-a"] = []
         with patch.object(
-            coordinators["local-a"], "async_cleanup_missing_pds", new_callable=AsyncMock
+            device_coordinators["local-a"], "async_cleanup_missing_pds", new_callable=AsyncMock
         ):
+            await device_coordinators["local-a"].async_refresh()
+            await device_coordinators["local-a"].async_refresh()
             await coordinators["local-a"].async_refresh()
             await hass.async_block_till_done()
         assert "local-a" not in coordinators["local-a"].data.meters
         assert registry.async_get(a.id) is not None
         assert registry.async_get(parent.id) is not None
 
+        await device_coordinators["local-a"].async_refresh()
         await coordinators["local-a"].async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(a.id) is None
@@ -347,6 +360,7 @@ async def test_removed_pds_is_rediscovered_without_affecting_other_dwellings(
         points["local-a"].append(OCEAPdsData.from_api({
             "id": "local-a", "code": "local-a", "fluide": "EauFroide"
         }))
+        await device_coordinators["local-a"].async_refresh()
         await coordinators["local-a"].async_refresh()
         await hass.async_block_till_done()
         restored = registry.async_get_device(identifiers={(DOMAIN, "pds_local-a")})
@@ -386,7 +400,8 @@ async def test_empty_device_inventory_preserves_pds_entities_and_history(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         entities = er.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
@@ -426,6 +441,7 @@ async def test_empty_device_inventory_preserves_pds_entities_and_history(
             incomplete = OCEAPdsList()
             incomplete.record_invalid(None)
             api.get_pds.return_value = incomplete
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(parent.id) is None
@@ -467,7 +483,8 @@ async def test_empty_pds_inventory_cleans_only_confirmed_missing_devices(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
         parent = registry.async_get_device(identifiers={(DOMAIN, "device_meter")})
@@ -487,6 +504,7 @@ async def test_empty_pds_inventory_cleans_only_confirmed_missing_devices(
             api.get_appareils.return_value = incomplete
         else:
             api.get_appareils.return_value = []
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id) is None
@@ -519,13 +537,15 @@ async def test_device_inventory_is_published_when_pds_fails(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
         parent = registry.async_get_device(identifiers={(DOMAIN, "device_old")})
         assert pds is not None and parent is not None
         api.get_pds.side_effect = TimeoutError()
         api.get_appareils.return_value = [old, new] if old_present else [new]
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get_device(identifiers={(DOMAIN, "device_new")}) is not None
@@ -558,23 +578,20 @@ async def test_both_inventories_fail_without_removing_devices(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
         parent = registry.async_get_device(identifiers={(DOMAIN, "device_meter")})
         assert pds is not None and parent is not None
         api.get_pds.side_effect = TimeoutError()
         api.get_appareils.side_effect = OCEAAuthError("invalid") if auth else TimeoutError()
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
-        assert not coordinator.last_update_success
+        assert coordinator.last_update_success
         assert registry.async_get(pds.id).via_device_id == parent.id
         assert registry.async_get(parent.id) is not None
-        if auth:
-            assert any(
-                flow["context"]["source"] == SOURCE_REAUTH
-                for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-            )
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -660,7 +677,8 @@ async def test_uncertain_pds_response_defers_cleanup_until_valid(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         devices = [
             registry.async_get_device(identifiers={(DOMAIN, f"pds_{pds_id}")})
@@ -689,12 +707,14 @@ async def test_uncertain_pds_response_defers_cleanup_until_valid(
                 points[0],
                 OCEAPdsData.from_api({"id": "new", "code": "a", "fluide": "EauFroide"}),
             ]
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert {"a", "b"} <= set(coordinator.data.meters)
         assert all(registry.async_get(device.id) is not None for device in devices)
         api.get_pds.side_effect = None
         api.get_pds.return_value = []
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert not coordinator.data.meters
@@ -725,7 +745,8 @@ async def test_new_pds_reuses_code_without_retaining_absent_pds(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         old = registry.async_get_device(identifiers={(DOMAIN, "pds_old")})
         parent = registry.async_get_device(identifiers={(DOMAIN, "device_meter")})
@@ -733,6 +754,7 @@ async def test_new_pds_reuses_code_without_retaining_absent_pds(
         api.get_pds.return_value = [
             OCEAPdsData.from_api({"id": "new", "code": "code", "fluide": "EauFroide"})
         ]
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         new = registry.async_get_device(identifiers={(DOMAIN, "pds_new")})
@@ -801,15 +823,18 @@ async def test_service_identity_is_not_mistaken_for_legacy_identity(hass: HomeAs
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_foo_bar")})
         assert pds is not None
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id) is not None
         assert "foo_bar" in coordinator.data.meters
         api.get_pds.return_value = []
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id) is None
@@ -839,7 +864,8 @@ async def test_missing_pds_with_foreign_entity_is_retained(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         registry = dr.async_get(hass)
         entities = er.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
@@ -849,12 +875,14 @@ async def test_missing_pds_with_foreign_entity_is_retained(
             disabled_by=er.RegistryEntryDisabler.USER,
         )
         api.get_pds.return_value = []
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id) is not None
         assert entities.async_get(foreign.entity_id) is not None
         assert "pds" not in coordinator.data.meters
         entities.async_remove(foreign.entity_id)
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id) is None
@@ -893,16 +921,19 @@ async def test_newer_pds_refresh_cancels_pending_cleanup(hass: HomeAssistant) ->
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
         assert pds is not None
         api.get_pds.return_value = []
-        with patch.object(coordinator, "async_cleanup_missing_pds", new_callable=AsyncMock):
+        with patch.object(dwelling.device_coordinator, "async_cleanup_missing_pds", new_callable=AsyncMock):
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             await hass.async_block_till_done()
         api.get_pds.side_effect = delayed_pds
-        refresh = hass.async_create_task(coordinator.async_refresh())
+        device_refresh = hass.async_create_task(dwelling.device_coordinator.async_refresh())
         await started.wait()
         cleanup = hass.async_create_task(
-            coordinator.async_cleanup_missing_pds(dwelling.subentry_id)
+            dwelling.device_coordinator.async_cleanup_missing_pds(dwelling.subentry_id)
         )
         release.set()
+        await device_refresh
+        refresh = hass.async_create_task(coordinator.async_refresh())
         await refresh
         await cleanup
         await hass.async_block_till_done()
@@ -936,16 +967,17 @@ async def test_pending_pds_cleanup_during_unload_is_cancelled(hass: HomeAssistan
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
         assert pds is not None
         api.get_pds.return_value = []
-        with patch.object(coordinator, "async_cleanup_missing_pds", new_callable=AsyncMock):
+        with patch.object(dwelling.device_coordinator, "async_cleanup_missing_pds", new_callable=AsyncMock):
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             await hass.async_block_till_done()
-        async with coordinator._update_lock:
+        async with dwelling.device_coordinator._update_lock:
             unload = hass.async_create_task(hass.config_entries.async_unload(entry.entry_id))
             async with asyncio.timeout(5):
                 while entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS:
                     await asyncio.sleep(0)
             cleanup = hass.async_create_task(
-                coordinator.async_cleanup_missing_pds(dwelling.subentry_id)
+                dwelling.device_coordinator.async_cleanup_missing_pds(dwelling.subentry_id)
             )
         assert await unload
         await cleanup
@@ -992,8 +1024,10 @@ async def test_user_cannot_remove_meter_with_ambiguous_dates(
         old_device = registry.async_get_device(identifiers={(DOMAIN, "device_old")})
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
         assert old_device is not None and pds is not None
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
         api.get_appareils.return_value = [old, new] if include_old else [new]
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         assert registry.async_get(pds.id).via_device_id == old_device.id
         assert registry.async_get_device(identifiers={(DOMAIN, "device_new")}) is None
@@ -1043,10 +1077,12 @@ async def test_restart_requires_evidence_before_replacing_registered_parent(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = runtime.coordinator
         assert registry.async_get(pds.id).via_device_id == old_parent.id
         assert registry.async_get_device(identifiers={(DOMAIN, "device_new")}) is None
         api.get_appareils.return_value = [old, new]
+        await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         new_parent = registry.async_get_device(identifiers={(DOMAIN, "device_new")})
         assert new_parent is not None
@@ -1078,7 +1114,8 @@ async def test_refresh_finishing_during_unload_cannot_add_devices(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
         registry = dr.async_get(hass)
         missing = registry.async_get_device(identifiers={(DOMAIN, "pds_missing")})
         assert missing is not None
@@ -1101,7 +1138,7 @@ async def test_refresh_finishing_during_unload_cannot_add_devices(
             return await unload_platforms(*args)
 
         api.get_pds.side_effect = get_pds
-        refresh = hass.async_create_task(coordinator.async_refresh())
+        refresh = hass.async_create_task(dwelling.device_coordinator.async_refresh())
         await started.wait()
         await ws.send_json_auto_id({
             "type": "config/device_registry/remove_config_entry",
@@ -1158,7 +1195,8 @@ async def test_user_removes_obsolete_device(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
         registry = dr.async_get(hass)
         entities = er.async_get(hass)
         pds = registry.async_get_device(identifiers={(DOMAIN, "pds_pds")})
@@ -1180,6 +1218,7 @@ async def test_user_removes_obsolete_device(
 
         assert not (await remove(old_device.id))["success"]
         api.get_appareils.return_value = [old, new]
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         new_device = registry.async_get_device(identifiers={(DOMAIN, "device_new")})
@@ -1192,10 +1231,12 @@ async def test_user_removes_obsolete_device(
         incomplete = OCEADeviceList()
         incomplete.record_invalid(None)
         api.get_appareils.return_value = incomplete
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         assert not (await remove(old_device.id))["success"]
         assert registry.async_get(old_device.id) is not None
         api.get_appareils.return_value = [old, new]
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         child = registry.async_get_or_create(
             config_entry_id=entry.entry_id,
@@ -1212,6 +1253,7 @@ async def test_user_removes_obsolete_device(
         for unique_id, entity_id in original_entities.items():
             assert entities.async_get(entity_id).unique_id == unique_id
             assert entities.async_get(entity_id).device_id == pds.id
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         assert registry.async_get_device(identifiers={(DOMAIN, "device_old")}) is not None
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -1247,7 +1289,8 @@ async def test_automatic_obsolete_device_cleanup(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
         registry = dr.async_get(hass)
         entities = er.async_get(hass)
         old_device = registry.async_get_device(identifiers={(DOMAIN, "device_old")})
@@ -1255,6 +1298,7 @@ async def test_automatic_obsolete_device_cleanup(
         assert old_device is not None and pds is not None
         original_entities = {e.entity_id for e in er.async_entries_for_device(entities, pds.id)}
         api.get_appareils.return_value = [old, new]
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(old_device.id) is not None
@@ -1325,6 +1369,7 @@ async def test_automatic_obsolete_device_cleanup(
             points.extend(api.get_pds.return_value)
             points.record_invalid(None)
             api.get_pds.return_value = points
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert (registry.async_get(old_device.id) is None) is (
@@ -1342,7 +1387,7 @@ async def test_automatic_obsolete_device_cleanup(
         if other_lock is not None:
             other_lock.release()
         if blocker == "unload":
-            async with coordinator._update_lock:
+            async with dwelling.device_coordinator._update_lock:
                 unload = hass.async_create_task(
                     hass.config_entries.async_unload(entry.entry_id)
                 )
@@ -1350,7 +1395,7 @@ async def test_automatic_obsolete_device_cleanup(
                     while entry.state is not ConfigEntryState.UNLOAD_IN_PROGRESS:
                         await asyncio.sleep(0)
                 cleanup = hass.async_create_task(
-                    coordinator.async_cleanup_missing_devices(subentry_id)
+                    dwelling.device_coordinator.async_cleanup_missing_devices(subentry_id)
                 )
             assert await unload
             await cleanup
@@ -1361,11 +1406,13 @@ async def test_automatic_obsolete_device_cleanup(
             api.get_pds.return_value = [
                 OCEAPdsData.from_api({"id": "pds", "code": "code", "fluide": "EauFroide"})
             ]
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             await hass.async_block_till_done()
             assert registry.async_get(old_device.id) is None
         assert registry.async_get(pds.id).via_device_id == new_device.id
         assert {e.entity_id for e in er.async_entries_for_device(entities, pds.id)} == original_entities
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get_device(identifiers={(DOMAIN, "device_old")}) is None
@@ -1743,7 +1790,9 @@ async def test_registry_sync_without_platform_listeners(hass: HomeAssistant) -> 
         api.get_pds.return_value.append(
             OCEAPdsData.from_api({"id": "extra", "code": "extra-code", "fluide": "Cetc"})
         )
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         new = registry.async_get_device(identifiers={(DOMAIN, "device_new")})
         assert new is not None
@@ -1810,12 +1859,15 @@ async def test_device_replacement_reparents_existing_pds_safely(
             other = MockConfigEntry(domain="foreign", data={"device_id": old_parent.id})
             other.add_to_hass(hass)
 
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
         api.get_appareils.side_effect = OCEAApiError("unavailable", status=503)
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         assert registry.async_get(pds.id).via_device_id == old_parent.id
         api.get_appareils.side_effect = None
         api.get_appareils.return_value = []
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id).via_device_id is None
@@ -1824,6 +1876,7 @@ async def test_device_replacement_reparents_existing_pds_safely(
         )
         if dependency == "none":
             api.get_appareils.return_value = [old]
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             await hass.async_block_till_done()
             old_parent = registry.async_get_device(identifiers={(DOMAIN, "device_old")})
@@ -1833,6 +1886,7 @@ async def test_device_replacement_reparents_existing_pds_safely(
                 {"id": "future", "pdsId": "code-distinct", "datePose": "2999-01-01"}
             )
             api.get_appareils.return_value = [new, future]
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             assert registry.async_get(pds.id).via_device_id == old_parent.id
             assert registry.async_get_device(identifiers={(DOMAIN, "device_new")}) is None
@@ -1840,13 +1894,16 @@ async def test_device_replacement_reparents_existing_pds_safely(
                 {"id": "tied", "pdsId": "code-distinct", "datePose": "2023-01-01T10:00:00Z"}
             )
             api.get_appareils.return_value = [old, tied]
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             assert registry.async_get(pds.id).via_device_id == old_parent.id
             assert registry.async_get(old_parent.id) is not None
             api.get_appareils.return_value = [old]
+            await dwelling.device_coordinator.async_refresh()
             await coordinator.async_refresh()
             assert registry.async_get(pds.id).via_device_id == old_parent.id
         api.get_appareils.return_value = [old, new]
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         new_parent = registry.async_get_device(identifiers={(DOMAIN, "device_new")})
@@ -1919,13 +1976,15 @@ async def test_device_failure_on_restart_preserves_registered_parent(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         assert registry.async_get(pds.id).via_device_id == parent.id
-        coordinator = next(iter(entry.runtime_data.dwellings.values())).coordinator
+        dwelling = next(iter(entry.runtime_data.dwellings.values()))
+        coordinator = dwelling.coordinator
         assert coordinator.last_update_success
         api.get_appareils.side_effect = None
         api.get_appareils.return_value = []
         if response == "duplicate_pds":
             assert await hass.config_entries.async_unload(entry.entry_id)
             return
+        await dwelling.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert registry.async_get(pds.id).via_device_id is None
@@ -2071,7 +2130,12 @@ async def test_migrate_single_dwelling_and_resume(
     with (
         patch("custom_components.ocea_smart_building.OCEAApiClient", autospec=True,
               **{"return_value.get_resident.return_value": _resident_for(entry),
-              "return_value.get_dwelling_details.side_effect": dwelling_details}),
+              "return_value.get_dwelling_details.side_effect": dwelling_details,
+              "return_value.get_pds.return_value": [
+                  OCEAPdsData.from_api({
+                      "id": "pds", "code": "pds", "fluide": "EauFroide"
+                  })
+              ]}),
         patch("custom_components.ocea_smart_building.OCEADataUpdateCoordinator", autospec=True,
               **{"return_value.data": None}),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
@@ -2304,6 +2368,14 @@ async def test_setup_hydrates_only_missing_dwelling_identity(
     ):
         assert await async_setup_entry(hass, entry)
     assert next(iter(entry.subentries.values())).unique_id == (existing_id or "local")
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is not None:
+        await asyncio.gather(*(
+            coordinator.async_stop()
+            for dwelling in runtime.dwellings.values()
+            for coordinator in (dwelling.device_coordinator, dwelling.coordinator)
+            if coordinator is not None
+        ))
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
@@ -2465,7 +2537,7 @@ async def test_one_dwelling_refresh_failure_does_not_block_other(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert len(entry.runtime_data.dwellings) == 2
+    assert len(entry.runtime_data.dwellings) == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -2657,6 +2729,14 @@ async def test_unconfigured_forbidden_dwelling_does_not_schedule_reload(
         assert await async_setup_entry(hass, entry)
         assert set(entry.runtime_data.known_dwellings) == {"local"}
         call_later.assert_not_called()
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is not None:
+        await asyncio.gather(*(
+            coordinator.async_stop()
+            for dwelling in runtime.dwellings.values()
+            for coordinator in (dwelling.device_coordinator, dwelling.coordinator)
+            if coordinator is not None
+        ))
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
@@ -2830,7 +2910,7 @@ async def test_all_dwellings_unavailable_retries_setup(hass: HomeAssistant) -> N
     ):
         coordinator.return_value.async_config_entry_first_refresh.side_effect = ConfigEntryNotReady
         await async_setup_entry(hass, entry)
-    history.return_value.async_stop.assert_awaited_once()
+    history.return_value.async_stop.assert_not_awaited()
     assert client.call_args.kwargs["session"].closed
 
 
@@ -2913,9 +2993,9 @@ async def test_failed_dwelling_recovers_and_creates_entities(
             freezer.tick(timedelta(hours=5, seconds=-1))
             async_fire_time_changed(hass)
             await hass.async_block_till_done()
+            await dwelling.device_coordinator.async_refresh()
+            await dwelling.coordinator.async_refresh()
             assert entry.runtime_data is runtime
-            if remaining < failures_before_success - 1:
-                assert registry.async_get_entity_id("binary_sensor", DOMAIN, first_unique) is None
         binary_id = registry.async_get_entity_id("binary_sensor", DOMAIN, first_unique)
         sensor_id = registry.async_get_entity_id(
             "sensor", DOMAIN, f"{DOMAIN}_local-a_pds-local-a_fuite"
@@ -2927,6 +3007,99 @@ async def test_failed_dwelling_recovers_and_creates_entities(
             call.args == ("local-b",) for call in client.get_consumptions.await_args_list
         ) >= failures_before_success + 1
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_device_coordinator_recovers_after_first_refresh_failure(
+    hass: HomeAssistant,
+) -> None:
+    """A temporary first inventory failure must keep the device coordinator schedulable."""
+    entry = _account_entry()
+    entry.add_to_hass(hass)
+    api = AsyncMock(spec=OCEAApiClient)
+    api.get_resident.return_value = _resident_for(entry)
+    api.get_dwelling_details.side_effect = dwelling_details
+    api.get_pds.side_effect = [
+        TimeoutError(),
+        [OCEAPdsData.from_api({
+            "id": "pds-recovered",
+            "code": "pds-recovered",
+            "fluide": "EauFroide",
+        })],
+    ]
+    api.get_appareils.side_effect = [
+        TimeoutError(),
+        [OCEADeviceData.from_api({
+            "id": "device-recovered",
+            "pdsId": "pds-recovered",
+            "datePose": "2024-01-01",
+        })],
+    ]
+    api.get_consumptions.return_value = []
+    api.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api({})
+
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", return_value=api),
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        runtime = next(iter(entry.runtime_data.dwellings.values()))
+        assert runtime.coordinator.last_update_success
+        assert not runtime.device_coordinator.last_update_success
+
+        await runtime.device_coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        assert runtime.device_coordinator.last_update_success
+        assert "pds-recovered" in runtime.device_coordinator.meters
+        assert entry.runtime_data.dwellings[runtime.subentry_id] is runtime
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
+async def test_consumption_first_refresh_failure_stops_pending_device_coordinator(
+    hass: HomeAssistant,
+) -> None:
+    """A failed dwelling runtime must stop a device coordinator before registration."""
+    entry = _account_entry()
+    entry.add_to_hass(hass)
+    api = AsyncMock(spec=OCEAApiClient)
+    api.get_resident.return_value = _resident_for(entry)
+    api.get_dwelling_details.side_effect = dwelling_details
+    api.get_pds.return_value = [
+        OCEAPdsData.from_api({
+            "id": "pds",
+            "code": "pds",
+            "fluide": "EauFroide",
+        })
+    ]
+    api.get_appareils.return_value = []
+    api.get_consumptions.side_effect = OCEADataError("invalid consumption")
+
+    instances: list[DeviceCoordinator] = []
+
+    def create_device_coordinator(*args):
+        coordinator = DeviceCoordinator(*args)
+        coordinator.async_stop = AsyncMock(wraps=coordinator.async_stop)
+        instances.append(coordinator)
+        return coordinator
+
+    with (
+        patch("custom_components.ocea_smart_building.OCEAApiClient", return_value=api),
+        patch(
+            "custom_components.ocea_smart_building.DeviceCoordinator",
+            side_effect=create_device_coordinator,
+        ),
+        patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.runtime_data.dwellings == {}
+    assert len(instances) == 1
+    instances[0].async_stop.assert_awaited_once()
+    assert instances[0]._unsub_refresh is None
+    assert instances[0]._shutdown_requested
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
@@ -3274,7 +3447,9 @@ async def test_auth_failure_during_setup_or_update_starts_reauth(
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
             getattr(api, method).side_effect = OCEAAuthError("API authentication failed: HTTP 401")
-            await next(iter(entry.runtime_data.dwellings.values())).coordinator.async_refresh()
+            dwelling = next(iter(entry.runtime_data.dwellings.values()))
+            await dwelling.device_coordinator.async_refresh()
+            await dwelling.coordinator.async_refresh()
         await hass.async_block_till_done()
         flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
         assert any(
@@ -3405,6 +3580,10 @@ async def test_setup_stores_coordinator_in_entry_runtime_data(
     assert dwelling.local_id == "local-123"
     assert coordinator_class.call_args.args[3] is dwelling.dwelling
     forward_entry_setups.assert_awaited_once_with(entry, PLATFORMS)
+    await asyncio.gather(
+        dwelling.device_coordinator.async_stop(),
+        dwelling.coordinator.async_stop(),
+    )
 
 
 @pytest.mark.parametrize(

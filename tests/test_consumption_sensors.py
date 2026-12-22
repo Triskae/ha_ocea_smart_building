@@ -26,6 +26,7 @@ from custom_components.ocea_smart_building.coordinator import (
     _build_meter_data,
     _current_month_payload,
 )
+from custom_components.ocea_smart_building.device.coordinator import DeviceCoordinator
 from custom_components.ocea_smart_building.ocea import (
     OCEAAddress,
     OCEAApiClient,
@@ -56,7 +57,39 @@ def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator
     """Create a coordinator bound to an actual config entry."""
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
     entry.add_to_hass(hass)
-    coordinator = OCEADataUpdateCoordinator(hass, client, entry, dwelling_model("local-123"))
+    dwelling = dwelling_model("local-123")
+    device_coordinator = DeviceCoordinator(hass, client, entry, dwelling)
+    coordinator = OCEADataUpdateCoordinator(
+        hass,
+        client,
+        entry,
+        dwelling,
+        lambda: device_coordinator.meters,
+    )
+    coordinator.device_coordinator = device_coordinator
+    original_setup = coordinator._async_setup
+
+    async def test_async_setup() -> None:
+        await device_coordinator._async_setup()
+        await original_setup()
+
+    coordinator._async_setup = test_async_setup
+
+    original_async_update_data = coordinator._async_update_data
+
+    async def test_async_update_data() -> OCEAData:
+        await device_coordinator._async_update_data()
+        return await original_async_update_data()
+
+    coordinator._async_update_data = test_async_update_data
+
+    original_async_refresh = coordinator.async_refresh
+
+    async def test_async_refresh(*args, **kwargs) -> None:
+        await device_coordinator.async_refresh(*args, **kwargs)
+        await original_async_refresh(*args, **kwargs)
+
+    coordinator.async_refresh = test_async_refresh
     assert coordinator.config_entry is entry
     return coordinator
 
@@ -174,10 +207,13 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     })
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "entry-local"})
     entry.add_to_hass(hass)
+    dwelling = dwelling_model("injected-local")
+    device_coordinator = DeviceCoordinator(hass, client, entry, dwelling)
     coordinator = OCEADataUpdateCoordinator(
-        hass, client, entry, dwelling_model("injected-local")
+        hass, client, entry, dwelling, lambda: device_coordinator.meters
     )
 
+    await device_coordinator._async_setup()
     await coordinator._async_setup()
     await coordinator._async_update_data()
 
@@ -303,7 +339,7 @@ async def test_discovery_isolates_invalid_pds_and_device_metadata(
         OCEADeviceData.from_api({"id": "device-b", "pdsId": "pds-b", "datePose": "2024-01-01", "numeroSerie": 42}),
         OCEADeviceData.from_api({"id": "device-c", "pdsId": "pds-c", "datePose": "2024-01-01", "numeroSerie": "REDACTED"}),
     ]
-    meters = await _coordinator(hass, client)._discover_meters()
+    meters = await _coordinator(hass, client).device_coordinator._discover_meters()
     assert set(meters) == {"pds-b", "pds-c"}
     assert meters["pds-b"].device is None
     assert meters["pds-c"].device is not None
@@ -323,7 +359,7 @@ async def test_discovery_preserves_pds_without_device_and_rejects_orphans(
         OCEADeviceData.from_api({"id": "device-orphan", "pdsId": "not-discovered", "datePose": "2024-01-01"}),
     ]
 
-    meters = await _coordinator(hass, client)._discover_meters()
+    meters = await _coordinator(hass, client).device_coordinator._discover_meters()
 
     assert set(meters) == {"pds-a", "pds-b"}
     assert meters["pds-a"].device is not None
@@ -346,7 +382,7 @@ async def test_discovery_rejects_duplicate_pds_and_device_associations(
         OCEADeviceData.from_api({"id": "device-b", "pdsId": "pds-b", "datePose": "2024-01-01"}),
     ]
 
-    meters = await _coordinator(hass, client)._discover_meters()
+    meters = await _coordinator(hass, client).device_coordinator._discover_meters()
 
     assert set(meters) == {"pds-a", "pds-b"}
     assert meters["pds-a"].device is None
@@ -375,7 +411,7 @@ async def test_discovery_selects_latest_unambiguous_calendar_day(
         "custom_components.ocea_smart_building.coordinator.dt_util.now",
         return_value=datetime(2025, 1, 1, tzinfo=timezone.utc),
     ):
-        meters = await _coordinator(hass, client)._discover_meters()
+        meters = await _coordinator(hass, client).device_coordinator._discover_meters()
     meter = meters["pds-id"]
     assert meter.pds.code == "code-distinct"
     assert meter.device is None
@@ -404,7 +440,7 @@ async def test_future_device_preserves_affected_pds_but_updates_other_pds(
         "custom_components.ocea_smart_building.coordinator.dt_util.now",
         return_value=datetime(2025, 1, 1, tzinfo=timezone.utc),
     ):
-        await coordinator._discover_meters()
+        await coordinator.device_coordinator._discover_meters()
         client.get_appareils.return_value = [
             OCEADeviceData.from_api({"id": "future", "pdsId": "a", "datePose": "2026-01-01"}),
             OCEADeviceData.from_api({"id": "new-b", "pdsId": "b", "datePose": "2024-01-01"}),
@@ -413,16 +449,16 @@ async def test_future_device_preserves_affected_pds_but_updates_other_pds(
             client.get_appareils.return_value.append(
                 OCEADeviceData.from_api({"id": "new-a", "pdsId": "a", "datePose": "2024-01-01"})
             )
-        await coordinator._refresh_devices()
-    meter_a = coordinator._meters["a"]
+        await coordinator.device_coordinator._refresh_devices()
+    meter_a = coordinator.device_coordinator.meters["a"]
     assert (meter_a.device.id if meter_a.device else None) == ("old-a" if previously_known else None)
     if previously_known:
         assert meter_a.device is not None
         assert meter_a.device.serial_number == "SERIAL"
         assert meter_a.device.installation_date == "2023-01-01"
         assert meter_a.device.correction_factor == 1.25
-    assert coordinator._meters["b"].device.id == "new-b"
-    assert coordinator.uncertain_device_pds_ids == {"a"}
+    assert coordinator.device_coordinator.meters["b"].device.id == "new-b"
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a"}
     assert "future installation date; retaining the last known association" in caplog.text
 
 
@@ -463,21 +499,21 @@ async def test_unknown_installation_dates_do_not_replace_known_device(
     second = OCEADeviceData.from_api({"id": "second", "pdsId": "code", "datePose": second_date})
     client.get_appareils.return_value = [first, second]
     coordinator = _coordinator(hass, client)
-    await coordinator._discover_meters()
-    assert coordinator._meters["pds"].device is None
+    await coordinator.device_coordinator._discover_meters()
+    assert coordinator.device_coordinator.meters["pds"].device is None
     client.get_appareils.return_value = [first]
-    await coordinator._refresh_devices()
-    assert coordinator._meters["pds"].device.id == "first"
+    await coordinator.device_coordinator._refresh_devices()
+    assert coordinator.device_coordinator.meters["pds"].device.id == "first"
 
     client.get_appareils.return_value = [first, second]
-    await coordinator._refresh_devices()
-    retained = coordinator._meters["pds"].device
+    await coordinator.device_coordinator._refresh_devices()
+    retained = coordinator.device_coordinator.meters["pds"].device
     assert retained is not None
     assert retained.id == "first"
     assert retained.serial_number == "SERIAL"
     assert retained.installation_date is None
     assert retained.correction_factor == 1.25
-    assert coordinator.uncertain_device_pds_ids == {"pds"}
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"pds"}
     assert "ambiguous or incomplete" in caplog.text
 
 
@@ -493,7 +529,7 @@ async def test_incomplete_device_response_protects_only_affected_pds(
     old = OCEADeviceData.from_api({"id": "old", "pdsId": "a"})
     client.get_appareils.return_value = [old]
     coordinator = _coordinator(hass, client)
-    await coordinator._discover_meters()
+    await coordinator.device_coordinator._discover_meters()
     response = OCEADeviceList()
     response.extend([
         OCEADeviceData.from_api({"id": "replacement", "pdsId": "a"}),
@@ -501,14 +537,14 @@ async def test_incomplete_device_response_protects_only_affected_pds(
     ])
     response.record_invalid({"pdsId": "a"})
     client.get_appareils.return_value = response
-    await coordinator._refresh_devices()
-    assert coordinator._meters["a"].device.id == "old"
-    assert coordinator._meters["b"].device.id == "independent"
-    assert coordinator.uncertain_device_pds_ids == {"a"}
+    await coordinator.device_coordinator._refresh_devices()
+    assert coordinator.device_coordinator.meters["a"].device.id == "old"
+    assert coordinator.device_coordinator.meters["b"].device.id == "independent"
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a"}
 
     response.record_invalid(None)
-    await coordinator._refresh_devices()
-    assert coordinator.uncertain_device_pds_ids == {"a", "b"}
+    await coordinator.device_coordinator._refresh_devices()
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a", "b"}
 
 
 @pytest.mark.parametrize("same_as_previous", [False, True])
@@ -525,7 +561,7 @@ async def test_rejected_device_id_protects_all_affected_associations(
         OCEADeviceData.from_api({"id": "previous-b", "pdsId": "b"}),
     ]
     coordinator = _coordinator(hass, client)
-    await coordinator._discover_meters()
+    await coordinator.device_coordinator._discover_meters()
     response = OCEADeviceList()
     response.extend([
         OCEADeviceData.from_api({"id": "candidate-b", "pdsId": "b"}),
@@ -537,10 +573,10 @@ async def test_rejected_device_id_protects_all_affected_associations(
         "datePose": "invalid",
     })
     client.get_appareils.return_value = response
-    await coordinator._refresh_devices()
-    assert coordinator._meters["b"].device.id == "previous-b"
-    assert coordinator._meters["c"].device.id == "candidate-c"
-    assert coordinator.uncertain_device_pds_ids == {"a", "b"}
+    await coordinator.device_coordinator._refresh_devices()
+    assert coordinator.device_coordinator.meters["b"].device.id == "previous-b"
+    assert coordinator.device_coordinator.meters["c"].device.id == "candidate-c"
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a", "b"}
 
 
 async def test_duplicate_pds_code_is_uncertain_even_with_empty_device_list(
@@ -555,8 +591,8 @@ async def test_duplicate_pds_code_is_uncertain_even_with_empty_device_list(
     ]
     client.get_appareils.return_value = []
     coordinator = _coordinator(hass, client)
-    await coordinator._discover_meters()
-    assert coordinator.uncertain_device_pds_ids == {"a", "b"}
+    await coordinator.device_coordinator._discover_meters()
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a", "b"}
 
 
 async def test_conflicting_pds_codes_do_not_attach_devices(
@@ -576,7 +612,7 @@ async def test_conflicting_pds_codes_do_not_attach_devices(
         OCEADeviceData.from_api({"id": "c", "pdsId": "code-c", "datePose": "2024-01-01"}),
         OCEADeviceData.from_api({"id": "d", "pdsId": "code-d", "datePose": "2024-01-01"}),
     ]
-    meters = await _coordinator(hass, client)._discover_meters()
+    meters = await _coordinator(hass, client).device_coordinator._discover_meters()
     assert set(meters) == {"a", "d"}
     assert meters["a"].device is None
     assert meters["d"].device is not None
@@ -892,11 +928,11 @@ async def test_dynamic_pds_refresh_preserves_uncertain_associations(
     if response == "unknown":
         assert data.meters["b"].meter.device.id == "old-b"
         assert data.meters["c"].meter.device is None
-        assert coordinator.uncertain_device_pds_ids == {"a", "b", "c"}
+        assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a", "b", "c"}
     else:
         assert data.meters["b"].meter.device.id == "new-b"
         assert data.meters["c"].meter.device.id == "new-c"
-        assert coordinator.uncertain_device_pds_ids == (
+        assert coordinator.device_coordinator.uncertain_device_pds_ids == (
             set() if response == "missing" else {"a"}
         )
 
@@ -939,12 +975,12 @@ async def test_incomplete_pds_inventory_does_not_replace_missing_point_device(
     data = await coordinator._async_update_data()
     assert data.meters["a"].meter.device.id == "old-a"
     assert data.meters["b"].meter.device.id == "new-b"
-    assert coordinator.uncertain_device_pds_ids == {"a"}
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a"}
 
     client.get_pds.return_value = points
     data = await coordinator._async_update_data()
     assert data.meters["a"].meter.device.id == "new-a"
-    assert coordinator.uncertain_device_pds_ids == set()
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == set()
 
 
 @pytest.mark.parametrize(
@@ -994,7 +1030,7 @@ async def test_new_pds_is_exposed_when_device_endpoint_is_unavailable(
     data = await coordinator._async_update_data()
     assert data.meters["a"].meter.device.id == "old"
     assert data.meters["b"].meter.device is None
-    assert coordinator.uncertain_device_pds_ids == {"a", "b"}
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"a", "b"}
 
 
 async def test_changed_pds_code_requires_confirmed_device(
@@ -1020,7 +1056,7 @@ async def test_changed_pds_code_requires_confirmed_device(
     data = await coordinator._async_update_data()
     assert data.meters["pds"].meter.pds.code == "new-code"
     assert data.meters["pds"].meter.device is None
-    assert coordinator.uncertain_device_pds_ids == set()
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == set()
     client.get_appareils.return_value = [
         OCEADeviceData.from_api({"id": "new", "pdsId": "new-code", "datePose": "2024-01-01"})
     ]
@@ -1066,7 +1102,7 @@ async def test_changed_pds_code_preserves_previous_association_when_uncertain(
     meter = data.meters["pds"].meter
     assert meter.pds.code == "old-code"
     assert meter.device is not None and meter.device.id == "old"
-    assert coordinator.uncertain_device_pds_ids == {"pds"}
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == {"pds"}
 
     client.get_appareils.side_effect = None
     client.get_appareils.return_value = [
@@ -1078,7 +1114,7 @@ async def test_changed_pds_code_preserves_previous_association_when_uncertain(
     meter = data.meters["pds"].meter
     assert meter.pds.code == "new-code"
     assert meter.device is not None and meter.device.id == "new"
-    assert coordinator.uncertain_device_pds_ids == set()
+    assert coordinator.device_coordinator.uncertain_device_pds_ids == set()
 
 
 @pytest.mark.parametrize("conflict", ["fluid", "metadata", "rejected"])
