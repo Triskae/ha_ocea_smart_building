@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Mapping
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -56,11 +57,11 @@ def register_meter_devices(
     config_entry_id: str,
     subentry_id: str,
     local_id: str,
-    meters: dict[str, OCEAMeter],
+    meters: Mapping[str, OCEAMeter],
     *,
     preserve_existing_parent: bool,
     uncertain_pds_ids: set[str] | None = None,
-    physical_devices: dict[str, tuple[OCEADevice, str]] | None = None,
+    physical_devices: Mapping[str, tuple[OCEADevice, str]] | None = None,
     independent_device_inventory: bool = False,
 ) -> None:
     """Register physical devices and PDS service devices and resolve parent links."""

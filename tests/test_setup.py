@@ -64,7 +64,11 @@ from custom_components.ocea_smart_building.const import (
     LEGACY_TRANSITION_KEY,
     SUBENTRY_TYPE_DWELLING,
 )
-from custom_components.ocea_smart_building.coordinator import OCEAData, OCEAMeterReading
+from custom_components.ocea_smart_building.coordinator import (
+    OCEAData,
+    OCEADataUpdateCoordinator,
+    OCEAMeterReading,
+)
 from custom_components.ocea_smart_building.device.coordinator import DeviceCoordinator
 from custom_components.ocea_smart_building.entity import register_meter_devices
 from custom_components.ocea_smart_building.history import (
@@ -3012,6 +3016,7 @@ async def test_failed_dwelling_recovers_and_creates_entities(
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
 async def test_device_coordinator_recovers_after_first_refresh_failure(
     hass: HomeAssistant,
+    freezer,
 ) -> None:
     """A temporary first inventory failure must keep the device coordinator schedulable."""
     entry = _account_entry()
@@ -3047,13 +3052,28 @@ async def test_device_coordinator_recovers_after_first_refresh_failure(
         runtime = next(iter(entry.runtime_data.dwellings.values()))
         assert runtime.coordinator.last_update_success
         assert not runtime.device_coordinator.last_update_success
+        assert runtime.device_coordinator._unsub_refresh is not None
+        assert not runtime.device_coordinator._shutdown_requested
 
-        await runtime.device_coordinator.async_refresh()
+        freezer.tick(timedelta(hours=5))
+        async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
         assert runtime.device_coordinator.last_update_success
         assert "pds-recovered" in runtime.device_coordinator.meters
+        data = runtime.device_coordinator.data
+        assert data is not None
+        assert data.pds_inventory_complete
+        assert data.physical_device_inventory_complete
+        assert "pds-recovered" in data.meters
+        assert "device-recovered" in data.physical_devices
+        with pytest.raises(TypeError):
+            data.meters["immutable"] = data.meters["pds-recovered"]
+        with pytest.raises(TypeError):
+            data.physical_devices["immutable"] = data.physical_devices["device-recovered"]
         assert entry.runtime_data.dwellings[runtime.subentry_id] is runtime
+        assert runtime.device_coordinator._unsub_refresh is not None
+        assert not runtime.device_coordinator._shutdown_requested
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -3078,11 +3098,18 @@ async def test_consumption_first_refresh_failure_stops_pending_device_coordinato
     api.get_consumptions.side_effect = OCEADataError("invalid consumption")
 
     instances: list[DeviceCoordinator] = []
+    consumption_instances: list[OCEADataUpdateCoordinator] = []
 
     def create_device_coordinator(*args):
         coordinator = DeviceCoordinator(*args)
         coordinator.async_stop = AsyncMock(wraps=coordinator.async_stop)
         instances.append(coordinator)
+        return coordinator
+
+    def create_consumption_coordinator(*args):
+        coordinator = OCEADataUpdateCoordinator(*args)
+        coordinator.async_stop = AsyncMock(wraps=coordinator.async_stop)
+        consumption_instances.append(coordinator)
         return coordinator
 
     with (
@@ -3091,15 +3118,23 @@ async def test_consumption_first_refresh_failure_stops_pending_device_coordinato
             "custom_components.ocea_smart_building.DeviceCoordinator",
             side_effect=create_device_coordinator,
         ),
+        patch(
+            "custom_components.ocea_smart_building.OCEADataUpdateCoordinator",
+            side_effect=create_consumption_coordinator,
+        ),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.runtime_data.dwellings == {}
     assert len(instances) == 1
+    assert len(consumption_instances) == 1
     instances[0].async_stop.assert_awaited_once()
+    consumption_instances[0].async_stop.assert_awaited_once()
     assert instances[0]._unsub_refresh is None
     assert instances[0]._shutdown_requested
+    assert consumption_instances[0]._unsub_refresh is None
+    assert consumption_instances[0]._shutdown_requested
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")

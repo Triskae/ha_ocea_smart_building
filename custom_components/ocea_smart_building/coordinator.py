@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -200,7 +199,7 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         client: OCEAApiClient,
         config_entry: OCEAConfigEntry,
         dwelling: OCEADwelling,
-        meters_provider: Callable[[], dict[str, OCEAMeter]] | None = None,
+        device_coordinator: DeviceCoordinator,
     ) -> None:
         """Initialize the consumption coordinator."""
         super().__init__(
@@ -212,7 +211,7 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         )
         self.client = client
         self.dwelling = dwelling
-        self._meters_provider = meters_provider or dict
+        self.device_coordinator = device_coordinator
         self._update_lock = asyncio.Lock()
         self._stopping = False
         self._unavailable_meters: set[str] = set()
@@ -259,7 +258,8 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
 
     async def _fetch_readings(self, payload: OCEAConsumptionRequest) -> dict[str, OCEAMeterReading]:
         """Fetch current-month consumption for each discovered meter."""
-        meters = self._meters_provider()
+        device_data = self.device_coordinator.data
+        meters = device_data.meters if device_data is not None else {}
         readings = {
             pds_id: OCEAMeterReading(
                 meter=meter, value=None, latest_date=None, fetch_succeeded=False

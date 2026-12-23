@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import timedelta
+from types import MappingProxyType
 
 from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -34,11 +35,12 @@ from ..ocea.models import (
     OCEAPdsData,
     parse_calendar_date,
 )
+from .models import DeviceData
 
 _LOGGER = logging.getLogger("custom_components.ocea_smart_building.coordinator")
 
 
-class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
+class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
     """Manage physical devices and PDS service devices by dwelling."""
 
     def __init__(
@@ -83,23 +85,29 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
         return self.dwelling.id
 
     @property
-    def meters(self) -> dict[str, OCEAMeter]:
-        return self._meters
+    def meters(self) -> Mapping[str, OCEAMeter]:
+        """Return the public read-only meter view."""
+        return MappingProxyType(self._meters)
+
+    @property
+    def published_physical_devices(self) -> Mapping[str, tuple[OCEADevice, str]]:
+        """Return the public read-only physical-device view."""
+        return MappingProxyType(self.physical_devices)
 
     @property
     def independent_device_inventory(self) -> bool:
         return self._complete_pds_ids is None and self._complete_device_ids is not None
 
-    async def _async_setup(self) -> dict[str, OCEAMeter]:
+    async def _async_setup(self) -> DeviceData:
         try:
             self._meters = await self._discover_meters()
             self._meters_discovered = True
             self._skip_discovery_refresh = True
         except Exception as err:
             raise _as_update_error(err) from err
-        return self._meters
+        return self._build_device_data()
 
-    async def _async_update_data(self) -> dict[str, OCEAMeter]:
+    async def _async_update_data(self) -> DeviceData:
         async with self._update_lock:
             if self._stopping:
                 raise UpdateFailed("OCEA dwelling is unloading")
@@ -110,7 +118,25 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
                 self._skip_discovery_refresh = False
             else:
                 self._meters = await self._discover_meters()
-            return self._meters
+            return self._build_device_data()
+
+    def _build_device_data(self) -> DeviceData:
+        """Build an immutable snapshot of independently refreshed inventories."""
+        return DeviceData(
+            meters=MappingProxyType(dict(self._meters)),
+            physical_devices=MappingProxyType(dict(self.physical_devices)),
+            pds_inventory_complete=self._complete_pds_ids is not None,
+            physical_device_inventory_complete=self._complete_device_ids is not None,
+            uncertain_pds_ids=frozenset(
+                self._uncertain_pds_ids | self.uncertain_device_pds_ids
+            ),
+        )
+
+    def _publish_device_data(self) -> DeviceData:
+        """Publish and return the current immutable DeviceData snapshot."""
+        data = self._build_device_data()
+        self.async_set_updated_data(data)
+        return data
 
 
     async def async_stop(self) -> None:
@@ -146,7 +172,7 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
         self.uncertain_device_pds_ids.difference_update(pds_ids)
         self._uncertain_pds_ids.difference_update(pds_ids)
         self._unavailable_meters.difference_update(pds_ids)
-        self.async_set_updated_data(dict(self._meters))
+        self._publish_device_data()
 
     async def async_cleanup_missing_pds(
         self, subentry_id: str, *, during_setup: bool = False
@@ -233,7 +259,7 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
                 _LOGGER.warning("Unable to refresh OCEA PDS; retaining the last known points")
             device_error = await self._refresh_devices(set(self._meters))
             self._handle_inventory_errors(err, device_error)
-            self.async_set_updated_data(dict(self._meters))
+            self._publish_device_data()
             return self._meters
         previous = {item.id: item for item in self._pds_data}
         seen_pds: dict[str, OCEAPdsData] = {}
@@ -304,7 +330,7 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
             }
         device_error = await self._refresh_devices(retained_pds_ids)
         self._handle_inventory_errors(None, device_error)
-        self.async_set_updated_data(dict(self._meters))
+        self._publish_device_data()
         return self._meters
 
     def _handle_inventory_errors(
@@ -320,12 +346,15 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
             ),
             None,
         )
-        if pds_error is not None and device_error is not None:
-            raise auth_error or pds_error
         if auth_error is not None:
             _LOGGER.error("OCEA authentication failed while refreshing an inventory")
-            if self.config_entry is not None:
+            if (
+                (pds_error is None or device_error is None)
+                and self.config_entry is not None
+            ):
                 self.config_entry.async_start_reauth_if_available(self.hass)
+        if pds_error is not None and device_error is not None:
+            raise _as_update_error(pds_error)
 
     async def _refresh_devices(
         self, retained_pds_ids: set[str] | None = None
@@ -678,10 +707,12 @@ class DeviceCoordinator(DataUpdateCoordinator[dict[str, OCEAMeter]]):
 
 def _as_update_error(err: Exception) -> Exception:
     """Translate a device client error into a coordinator exception."""
+    if isinstance(err, (ConfigEntryAuthFailed, ConfigEntryError, UpdateFailed)):
+        return err
     if isinstance(err, OCEAAuthError):
         return ConfigEntryAuthFailed(f"Authentication failed: {err}")
     if isinstance(err, OCEADataError):
-        return ConfigEntryError(f"Invalid OCEA dwelling data: {err}")
+        return UpdateFailed(f"Invalid OCEA dwelling inventory data: {err}")
     if isinstance(err, OCEAApiError):
         if err.status == 401:
             return ConfigEntryAuthFailed("OCEA account authentication failed")

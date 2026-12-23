@@ -41,6 +41,7 @@ from custom_components.ocea_smart_building.coordinator import (
 from custom_components.ocea_smart_building.coordinator import (
     _build_meter_data as build_meter_data,
 )
+from custom_components.ocea_smart_building.device.coordinator import DeviceCoordinator
 from custom_components.ocea_smart_building.history import (
     MeterHistory,
     MeterPeriodHistory,
@@ -130,11 +131,14 @@ def _coordinator(
     client: AsyncMock,
     entry: MockConfigEntry,
 ) -> OCEADataUpdateCoordinator:
+    dwelling = dwelling_model(entry.data[CONF_LOCAL_ID])
+    device_coordinator = DeviceCoordinator(hass, client, entry, dwelling)
     return OCEADataUpdateCoordinator(
         hass,
         client,
         entry,
-        dwelling=dwelling_model(entry.data[CONF_LOCAL_ID]),
+        dwelling=dwelling,
+        device_coordinator=device_coordinator,
     )
 
 

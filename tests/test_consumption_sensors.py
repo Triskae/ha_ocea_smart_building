@@ -64,9 +64,8 @@ def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator
         client,
         entry,
         dwelling,
-        lambda: device_coordinator.meters,
+        device_coordinator,
     )
-    coordinator.device_coordinator = device_coordinator
     original_setup = coordinator._async_setup
 
     async def test_async_setup() -> None:
@@ -210,7 +209,7 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     dwelling = dwelling_model("injected-local")
     device_coordinator = DeviceCoordinator(hass, client, entry, dwelling)
     coordinator = OCEADataUpdateCoordinator(
-        hass, client, entry, dwelling, lambda: device_coordinator.meters
+        hass, client, entry, dwelling, device_coordinator
     )
 
     await device_coordinator._async_setup()
@@ -1310,7 +1309,10 @@ async def test_coordinator_uses_resolved_dwelling(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_LOCAL_ID: "local-123"})
     entry.add_to_hass(hass)
     dwelling = OCEADwelling("local-123", OCEAAddress(city="Paris"), ())
-    coordinator = OCEADataUpdateCoordinator(hass, client, entry, dwelling)
+    device_coordinator = DeviceCoordinator(hass, client, entry, dwelling)
+    coordinator = OCEADataUpdateCoordinator(
+        hass, client, entry, dwelling, device_coordinator
+    )
     await coordinator._async_setup()
     await coordinator._async_update_data()
 

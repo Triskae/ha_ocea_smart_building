@@ -190,6 +190,14 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
                     ],
                 },
             },
+            "device_coordinator": {
+                "last_update_success": False,
+                "last_error_type": None,
+                "meter_ids": REDACTED,
+                "physical_device_ids": REDACTED,
+                "pds_inventory_complete": False,
+                "physical_device_inventory_complete": False,
+            },
             "history": {
                 "worker_running": False,
                 "worker_stopped": False,
@@ -227,6 +235,14 @@ async def test_diagnostics_keep_dwelling_data_separate_and_redact_sensitive_data
                         }
                     ],
                 },
+            },
+            "device_coordinator": {
+                "last_update_success": False,
+                "last_error_type": None,
+                "meter_ids": REDACTED,
+                "physical_device_ids": REDACTED,
+                "pds_inventory_complete": False,
+                "physical_device_inventory_complete": False,
             },
             "history": {
                 "worker_running": False,

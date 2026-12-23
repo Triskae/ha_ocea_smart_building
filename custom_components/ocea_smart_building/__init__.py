@@ -405,7 +405,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
                 client,
                 entry,
                 model,
-                lambda device_coordinator=device_coordinator: device_coordinator.meters,
+                device_coordinator,
             )
             pending_coordinators.append(coordinator)
             try:
@@ -477,15 +477,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
                 device_coordinator = dwelling.device_coordinator
                 if device_coordinator is None:
                     return
-                if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS or device_coordinator.data is None:
+                data = device_coordinator.data
+                if entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS or data is None:
                     return
                 register_meter_devices(
                     hass, entry.entry_id, dwelling.subentry_id, dwelling.local_id,
-                    device_coordinator.meters,
+                    data.meters,
                     preserve_existing_parent=not device_coordinator.device_data_available,
-                    uncertain_pds_ids=device_coordinator.uncertain_device_pds_ids,
-                    physical_devices=device_coordinator.physical_devices,
-                    independent_device_inventory=device_coordinator.independent_device_inventory,
+                    uncertain_pds_ids=set(data.uncertain_pds_ids),
+                    physical_devices=data.physical_devices,
+                    independent_device_inventory=(
+                        not data.pds_inventory_complete
+                        and data.physical_device_inventory_complete
+                    ),
                 )
                 if entry.state is ConfigEntryState.LOADED:
                     hass.async_create_task(
