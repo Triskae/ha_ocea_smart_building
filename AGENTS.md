@@ -137,7 +137,10 @@ Before presenting a change as complete, run:
 ```bash
 uv run --python 3.14.2 \
   --with homeassistant==2026.7.3 \
-  --with pytest-homeassistant-custom-component \
+  --with pytest-homeassistant-custom-component==0.13.347 \
+  --with habluetooth==9.0.0 \
+  --with jsonschema==4.25.1 \
+  --with pytest-cov==7.1.0 \
   python -m pytest -q
 uv run --python 3.14.2 python -m compileall -q custom_components tests ocea_cli.py
 python3 -m json.tool custom_components/ocea_smart_building/manifest.json >/dev/null

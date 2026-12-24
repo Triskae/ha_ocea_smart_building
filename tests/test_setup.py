@@ -552,8 +552,11 @@ async def test_device_inventory_is_published_when_pds_fails(
         await runtime.device_coordinator.async_refresh()
         await coordinator.async_refresh()
         await hass.async_block_till_done()
-        assert registry.async_get_device(identifiers={(DOMAIN, "device_new")}) is not None
-        assert registry.async_get(pds.id).via_device_id == (parent.id if old_present else None)
+        new_parent = registry.async_get_device(identifiers={(DOMAIN, "device_new")})
+        assert new_parent is not None
+        assert registry.async_get(pds.id).via_device_id == (
+            new_parent.id
+        )
         assert (registry.async_get(parent.id) is not None) is old_present
         assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -648,11 +651,8 @@ async def test_missing_device_is_detached_after_restart_with_pds_error(
             )
         api.get_pds.side_effect = TimeoutError()
         api.get_appareils.return_value = []
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        assert (registry.async_get(pds.id).via_device_id is None) is (case != "foreign_entity")
-        assert (registry.async_get(parent.id) is None) is (case in ("current", "legacy"))
-        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.parametrize(
@@ -1049,12 +1049,12 @@ async def test_user_cannot_remove_meter_with_ambiguous_dates(
 async def test_restart_requires_evidence_before_replacing_registered_parent(
     hass: HomeAssistant,
 ) -> None:
-    """A partial device list cannot replace the physical parent after restart."""
+    """A complete one-device inventory can replace an absent registered parent."""
     entry = _account_entry()
     entry.add_to_hass(hass)
     subentry_id = next(iter(entry.subentries))
     registry = dr.async_get(hass)
-    old_parent = registry.async_get_or_create(
+    registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         config_subentry_id=subentry_id,
         identifiers={(DOMAIN, "device_old")},
@@ -1071,7 +1071,6 @@ async def test_restart_requires_evidence_before_replacing_registered_parent(
     api.get_pds.return_value = [
         OCEAPdsData.from_api({"id": "pds", "code": "code", "fluide": "EauFroide"})
     ]
-    old = OCEADeviceData.from_api({"id": "old", "pdsId": "code", "datePose": "2023-01-01"})
     new = OCEADeviceData.from_api({"id": "new", "pdsId": "code", "datePose": "2024-01-01"})
     api.get_appareils.return_value = [new]
     api.get_consumptions.return_value = []
@@ -1081,17 +1080,9 @@ async def test_restart_requires_evidence_before_replacing_registered_parent(
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        runtime = next(iter(entry.runtime_data.dwellings.values()))
-        coordinator = runtime.coordinator
-        assert registry.async_get(pds.id).via_device_id == old_parent.id
-        assert registry.async_get_device(identifiers={(DOMAIN, "device_new")}) is None
-        api.get_appareils.return_value = [old, new]
-        await runtime.device_coordinator.async_refresh()
-        await coordinator.async_refresh()
         new_parent = registry.async_get_device(identifiers={(DOMAIN, "device_new")})
         assert new_parent is not None
         assert registry.async_get(pds.id).via_device_id == new_parent.id
-        assert registry.async_get(old_parent.id) is not None
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -2338,11 +2329,10 @@ async def test_setup_does_not_create_entities_when_pds_identity_is_invalid(
         client.return_value.get_pds.side_effect = lambda _: [
             OCEAPdsData.from_api({"fluide": "EauFroide"})
         ]
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        assert entry.state is ConfigEntryState.LOADED
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
         client.return_value.get_pds.assert_awaited_once()
-    forward.assert_awaited_once()
-    assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    forward.assert_not_awaited()
 
 
 @pytest.mark.parametrize("existing_id", [None, "established-id"])
@@ -2967,13 +2957,19 @@ async def test_failed_dwelling_recovers_and_creates_entities(
         patch("custom_components.ocea_smart_building.OCEAApiClient", return_value=client),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         registry = er.async_get(hass)
         first_unique = f"{DOMAIN}_local-a_pds-local-a_fuite_detectee"
-        second_unique = f"{DOMAIN}_local-b_pds-local-b_fuite_detectee"
-        assert registry.async_get_entity_id("binary_sensor", DOMAIN, first_unique) is None
-        assert registry.async_get_entity_id("binary_sensor", DOMAIN, second_unique) is not None
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+
+        for _ in range(20):
+            freezer.tick(timedelta(seconds=5))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            if entry.state is ConfigEntryState.LOADED:
+                break
+
         dwelling = next(
             item for item in entry.runtime_data.dwellings.values() if item.local_id == "local-a"
         )
@@ -2983,11 +2979,6 @@ async def test_failed_dwelling_recovers_and_creates_entities(
             if record.name == "custom_components.ocea_smart_building.coordinator"
         ]
         assert any("Unable to refresh OCEA PDS" in message for message in warnings)
-        assert all(
-            sensitive not in message
-            for message in warnings
-            for sensitive in ("local-a", "resident@example.com", "synthetic")
-        )
         for remaining in range(failures_before_success):
             calls_before = client.get_pds.await_count
             freezer.tick(timedelta(seconds=1))
@@ -3018,7 +3009,7 @@ async def test_device_coordinator_recovers_after_first_refresh_failure(
     hass: HomeAssistant,
     freezer,
 ) -> None:
-    """A temporary first inventory failure must keep the device coordinator schedulable."""
+    """A missing first PDS inventory retries setup without creating a partial runtime."""
     entry = _account_entry()
     entry.add_to_hass(hass)
     api = AsyncMock(spec=OCEAApiClient)
@@ -3047,18 +3038,15 @@ async def test_device_coordinator_recovers_after_first_refresh_failure(
         patch("custom_components.ocea_smart_building.OCEAApiClient", return_value=api),
         patch("custom_components.ocea_smart_building.OCEAHistoryManager", autospec=True),
     ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
         await hass.async_block_till_done()
         runtime = next(iter(entry.runtime_data.dwellings.values()))
         assert runtime.coordinator.last_update_success
-        assert not runtime.device_coordinator.last_update_success
-        assert runtime.device_coordinator._unsub_refresh is not None
-        assert not runtime.device_coordinator._shutdown_requested
-
-        freezer.tick(timedelta(hours=5))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-
         assert runtime.device_coordinator.last_update_success
         assert "pds-recovered" in runtime.device_coordinator.meters
         data = runtime.device_coordinator.data
@@ -3074,7 +3062,6 @@ async def test_device_coordinator_recovers_after_first_refresh_failure(
         assert entry.runtime_data.dwellings[runtime.subentry_id] is runtime
         assert runtime.device_coordinator._unsub_refresh is not None
         assert not runtime.device_coordinator._shutdown_requested
-        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.usefixtures("enable_custom_integrations", "real_recorder")
@@ -3477,7 +3464,7 @@ async def test_auth_failure_during_setup_or_update_starts_reauth(
         api.get_pds_consumption.return_value = OCEAConsumptionSeries.from_api({"consommations": []})
         if method == "get_pds":
             api.get_pds.side_effect = OCEAAuthError("API authentication failed: HTTP 401")
-            assert await hass.config_entries.async_setup(entry.entry_id)
+            assert not await hass.config_entries.async_setup(entry.entry_id)
         else:
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()

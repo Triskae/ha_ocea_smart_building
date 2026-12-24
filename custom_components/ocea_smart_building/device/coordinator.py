@@ -98,6 +98,11 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
     def independent_device_inventory(self) -> bool:
         return self._complete_pds_ids is None and self._complete_device_ids is not None
 
+    @property
+    def pds_inventory_initialized(self) -> bool:
+        """Return whether a usable PDS inventory was obtained."""
+        return self._pds_refresh_succeeded
+
     async def _async_setup(self) -> DeviceData:
         try:
             self._meters = await self._discover_meters()
@@ -248,19 +253,29 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
     async def _discover_meters(self) -> dict[str, OCEAMeter]:
         """Discover the configured dwelling's supported meters."""
         self._complete_device_ids = None
-        self._complete_pds_ids = None
-        self._pds_refresh_succeeded = False
         try:
             all_pds = await self.client.get_pds(self.local_id)
-        except (OCEAAuthError, OCEAApiError, ClientError, TimeoutError) as err:
+        except (OCEAAuthError, OCEAApiError, OCEADataError, ClientError, TimeoutError) as err:
             if isinstance(err, OCEADataError):
                 _LOGGER.warning("Invalid OCEA PDS response; retaining the last known points")
             else:
                 _LOGGER.warning("Unable to refresh OCEA PDS; retaining the last known points")
-            device_error = await self._refresh_devices(set(self._meters))
+            device_error = await self._refresh_devices()
+            if not self._pds_refresh_succeeded:
+                raise _as_update_error(err)
             self._handle_inventory_errors(err, device_error)
-            self._publish_device_data()
             return self._meters
+        pds_response_complete = not (
+            isinstance(all_pds, OCEAPdsList)
+            and (
+                all_pds.incomplete_ids
+                or all_pds.incomplete_codes
+                or all_pds.unknown_incomplete
+            )
+        )
+        if not self._pds_refresh_succeeded and not pds_response_complete:
+            raise UpdateFailed("Invalid or incomplete OCEA PDS inventory")
+        self._complete_pds_ids = None
         previous = {item.id: item for item in self._pds_data}
         seen_pds: dict[str, OCEAPdsData] = {}
         self._uncertain_pds_ids = (
@@ -328,9 +343,9 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
             self._ambiguous_pds_codes = {
                 code for code, ids in code_ids.items() if len(ids) > 1
             }
+        self._pds_refresh_succeeded = True
         device_error = await self._refresh_devices(retained_pds_ids)
         self._handle_inventory_errors(None, device_error)
-        self._publish_device_data()
         return self._meters
 
     def _handle_inventory_errors(
@@ -383,7 +398,7 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
         valid_device_metadata = True
         seen_devices: dict[str, OCEADeviceData] = {}
         devices_by_code: dict[str, list[OCEADeviceData]] = {}
-        self.physical_devices = {}
+        new_physical_devices: dict[str, tuple[OCEADevice, str]] = {}
         today = dt_util.now().astimezone(OCEA_TIME_ZONE).date()
         for device in appareils or ():
             try:
@@ -392,7 +407,7 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
                 _LOGGER.warning("Invalid OCEA device metadata; deferring obsolete-device cleanup")
                 valid_device_metadata = False
             else:
-                self.physical_devices[physical.id] = (physical, device.pds_code)
+                new_physical_devices[physical.id] = (physical, device.pds_code)
             if (
                 device.id in seen_devices
                 and (
@@ -422,6 +437,7 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
                 )
                 valid_device_metadata = False
         if appareils is not None:
+            self.physical_devices = new_physical_devices
             self.device_data_available = True
             self._device_refresh_succeeded = True
             if (
@@ -649,7 +665,7 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
                     for domain, identifier in parent.identifiers
                     if domain == DOMAIN and identifier.startswith("device_")
                 } if parent is not None else set()
-                if parent_ids and selected.id not in parent_ids and not (
+                evidence_for_replacement = (
                     selected.installation_day is not None
                     and (
                         any(
@@ -658,8 +674,15 @@ class DeviceCoordinator(DataUpdateCoordinator[DeviceData]):
                             and device.installation_day < selected.installation_day
                             for device in devices
                         )
+                        or (
+                            len(devices) == 1
+                            and self._complete_device_ids is not None
+                            and parent_ids
+                            and parent_ids.isdisjoint(self._complete_device_ids)
+                        )
                     )
-                ):
+                )
+                if parent_ids and selected.id not in parent_ids and not evidence_for_replacement:
                     ambiguous = True
             if ambiguous:
                 _LOGGER.warning("OCEA device data is ambiguous or incomplete; retaining the last known association")

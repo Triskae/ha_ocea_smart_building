@@ -26,7 +26,7 @@ operations:
     path: /api/v1/local/{localId}/appareils
     domain: devices
     source: "Portal client: getAppareilsFromLocalId"
-    evidence: [discovered, observed]
+    evidence: [discovered, observed, implemented]
     observations: [request, response]
     note: >-
       An observed device list associates its pdsId with the PDS code, unlike
@@ -55,7 +55,7 @@ operations:
     path: /api/v1/local/appareils
     domain: devices
     source: "Portal client: getAppareilsFromPds and equipment lookup"
-    evidence: [discovered, observed, verified, implemented]
+    evidence: [discovered, observed, verified]
     observations: [request, response]
     note: Portal use and an HTTP 200 list agree on querying devices by PDS identifiers.
   - id: getDashboardConsumption

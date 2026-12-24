@@ -70,6 +70,7 @@ def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator
 
     async def test_async_setup() -> None:
         await device_coordinator._async_setup()
+        device_coordinator._publish_device_data()
         await original_setup()
 
     coordinator._async_setup = test_async_setup
@@ -78,6 +79,7 @@ def _coordinator(hass: HomeAssistant, client: Mock) -> OCEADataUpdateCoordinator
 
     async def test_async_update_data() -> OCEAData:
         await device_coordinator._async_update_data()
+        device_coordinator._publish_device_data()
         return await original_async_update_data()
 
     coordinator._async_update_data = test_async_update_data
@@ -213,6 +215,7 @@ async def test_coordinator_uses_injected_local_id(hass: HomeAssistant) -> None:
     )
 
     await device_coordinator._async_setup()
+    device_coordinator._publish_device_data()
     await coordinator._async_setup()
     await coordinator._async_update_data()
 

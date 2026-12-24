@@ -342,6 +342,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
     try:
         retry_discovery = False
         temporary_failure = False
+        missing_first_pds_inventory = False
         configured_ids = {
             subentry.data[CONF_LOCAL_ID] for subentry in valid_subentries.values()
         }
@@ -391,6 +392,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
                     "Unable to initialize OCEA dwelling devices %s; it will remain unavailable",
                     subentry_id,
                 )
+                await device_coordinator.async_stop()
+                if device_coordinator in pending_coordinators:
+                    pending_coordinators.remove(device_coordinator)
+                if not device_coordinator.pds_inventory_initialized:
+                    missing_first_pds_inventory = True
+                    continue
             except ConfigEntryError:
                 temporary_failure = True
                 _LOGGER.warning(
@@ -462,7 +469,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: OCEAConfigEntry) -> bool
                 device_coordinator,
             )
 
-        if entry.subentries and not initialized and temporary_failure:
+        if entry.subentries and (
+            missing_first_pds_inventory
+            or not initialized and temporary_failure
+        ):
             raise ConfigEntryNotReady("No OCEA dwelling could be initialized")
         entry.runtime_data = OCEAAccountRuntime(session, client, dwellings, known_dwellings)
         if dwellings:
