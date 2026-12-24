@@ -1,0 +1,41 @@
+{
+  "resident": {
+    "id": "RESIDENT_EXAMPLE",
+    "nom": "REDACTED",
+    "prenom": "REDACTED",
+    "email": "resident@example.invalid",
+    "telephone": "REDACTED",
+    "civilite": "REDACTED",
+    "dateAccountDisabled": null,
+    "dateLastConnection": "2000-01-01T00:00:00",
+    "isWelcomeModaleDisplayed": false,
+    "externalIdentity": null
+  },
+  "occupations": [
+    {
+      "residentId": "RESIDENT_EXAMPLE",
+      "logementId": "DWELLING_EXAMPLE",
+      "codeSite": "SITE_EXAMPLE",
+      "typeOccupation": "Occupant",
+      "dateDebut": "2000-01-01T00:00:00",
+      "dateFin": null
+    }
+  ],
+  "notifications": [
+    {
+      "typeNotificationResident": "REDACTED",
+      "configurationNotification": {
+        "notifMail": false,
+        "notifSms": false
+      }
+    }
+  ],
+  "consentement": {
+    "isValid": false,
+    "lastUpdateConsentement": "2000-01-01T00:00:00",
+    "sourceModificationConsentement": "REDACTED"
+  },
+  "nomClient": "REDACTED",
+  "codeClient": "CLIENT_EXAMPLE",
+  "logOutCallbackUrl": null
+}

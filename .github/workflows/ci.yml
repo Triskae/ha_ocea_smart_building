@@ -36,7 +36,9 @@ jobs:
         run: >-
           uv run --python 3.14.2
           --with homeassistant==2026.7.3
-          --with pytest-homeassistant-custom-component
+          --with pytest-homeassistant-custom-component==0.13.347
+          --with habluetooth==9.0.0
+          --with jsonschema==4.25.1
           --with pytest-cov==7.1.0
           python -m pytest -q
           --cov=custom_components.ocea_smart_building.ocea

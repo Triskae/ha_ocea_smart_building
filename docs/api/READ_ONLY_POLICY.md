@@ -27,5 +27,6 @@ not legal advice.
 Minimize requested and retained data. Never publish credentials, tokens,
 cookies, personal details, resident or dwelling identifiers, serial numbers or
 authenticated captures. Review and minimize any example before sharing it.
-Avoid excessive traffic, polling or bulk collection; respect server errors,
-rate limits and the integration's existing five-hour polling interval.
+Avoid excessive traffic, polling or bulk collection; respect server errors
+and rate limits. The integration polls its coordinator data every five hours
+and does not query the alert feeds.
