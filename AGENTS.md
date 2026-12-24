@@ -135,11 +135,9 @@ authentication behavior unless a change is explicitly required and tested.
 Before presenting a change as complete, run:
 
 ```bash
-uv run --python 3.14.2 \
-  --with homeassistant==2026.7.3 \
-  --with pytest-homeassistant-custom-component \
-  python -m pytest -q
-uv run --python 3.14.2 python -m compileall -q custom_components tests ocea_cli.py
+uv sync --locked --group dev
+uv run --locked python -m pytest -q
+uv run --locked python -m compileall -q custom_components tests ocea_cli.py
 python3 -m json.tool custom_components/ocea_smart_building/manifest.json >/dev/null
 python3 -m json.tool custom_components/ocea_smart_building/strings.json >/dev/null
 python3 -m json.tool custom_components/ocea_smart_building/translations/en.json >/dev/null
@@ -147,12 +145,15 @@ python3 -m json.tool custom_components/ocea_smart_building/translations/fr.json 
 git diff --check
 ```
 
+- Dependency changes must update `pyproject.toml` and `uv.lock` with `uv lock`.
+- Use `uv sync --locked --group dev` for a reproducible development environment.
+
 - Validate `.github/workflows/ci.yml` and `.github/workflows/release.yml` whenever
   either workflow changes.
 - Run the pinned Ruff lint command used by CI:
 
 ```bash
-uvx --from "ruff==0.16.1" ruff check custom_components tests
+uv run --locked ruff check custom_components tests
 ```
 
 - Keep detailed tests for the CI and release workflow contracts, including

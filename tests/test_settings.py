@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -16,6 +17,9 @@ CI_WORKFLOW_PATH = Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml
 RELEASE_WORKFLOW_PATH = (
     Path(__file__).parents[1] / ".github" / "workflows" / "release.yml"
 )
+PYPROJECT_PATH = Path(__file__).parents[1] / "pyproject.toml"
+UV_LOCK_PATH = Path(__file__).parents[1] / "uv.lock"
+README_PATH = Path(__file__).parents[1] / "README.md"
 
 
 def _assert_ci_quality_gate(workflow: str) -> None:
@@ -26,20 +30,23 @@ def _assert_ci_quality_gate(workflow: str) -> None:
         "uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b"
         in workflow
     )
+    assert 'version: "0.12.15"' in workflow
     assert 'python-version: "3.14.2"' in workflow
-    assert "--with homeassistant==2026.7.3" in workflow
-    assert "--with pytest-homeassistant-custom-component" in workflow
+    assert "uv sync --locked --python 3.14.2 --group dev" in workflow
+    assert "uv run --locked --python 3.14.2" in workflow
+    assert "homeassistant==2026.7.3" not in workflow
+    assert "pytest-homeassistant-custom-component" not in workflow
     assert "python -m pytest -q" in workflow
-    assert 'uvx --from "openapi-spec-validator==0.7.2"' in workflow
+    assert "openapi-spec-validator==0.7.2" not in workflow
     assert "openapi-spec-validator docs/api/openapi.yaml" in workflow
-    assert '--with "jsonschema==4.25.1" --with pyyaml' in workflow
+    assert "jsonschema==4.25.1" not in workflow
     assert "python scripts/validate_api_fixtures.py" in workflow
-    assert 'uvx --from "ruff==0.16.1"' in workflow
+    assert "ruff==0.16.1" not in workflow
     assert "ruff check custom_components tests" in workflow
-    assert "--with mypy==1.18.2" in workflow
+    assert "mypy==1.18.2" not in workflow
     assert "python -m mypy --strict --disallow-any-explicit --follow-imports=silent" in workflow
     assert "custom_components/ocea_smart_building/ocea" in workflow
-    assert "--with pytest-cov==7.1.0" in workflow
+    assert "pytest-cov==7.1.0" not in workflow
     assert "--cov=custom_components.ocea_smart_building.ocea" in workflow
     assert "python3 scripts/check_ocea_coverage.py" in workflow
     assert "python -m compileall -q custom_components tests ocea_cli.py" in workflow
@@ -74,6 +81,37 @@ def test_manifest_and_user_agent_versions_are_aligned() -> None:
     assert constants.INTEGRATION_VERSION == manifest["version"]
     assert manifest["name"] == "OCEA Smart Building"
     assert f"Home-Assistant-OCEA-Smart-Building/{manifest['version']}" in constants.UA
+
+
+def test_pyproject_and_lockfile_define_the_development_environment() -> None:
+    """Test Python dependencies are centralized and reproducibly locked."""
+    pyproject = tomllib.loads(PYPROJECT_PATH.read_text(encoding="utf-8"))
+
+    assert pyproject["project"]["requires-python"] == ">=3.14.2"
+    assert pyproject["project"]["dependencies"] == ["requests"]
+    assert pyproject["tool"]["pytest"]["ini_options"] == {
+        "asyncio_mode": "auto",
+        "pythonpath": ["."],
+    }
+    dev = pyproject["dependency-groups"]["dev"]
+    assert "homeassistant==2026.7.3" in dev
+    assert "habluetooth==9.0.0" in dev
+    assert "pytest-homeassistant-custom-component==0.13.347" in dev
+    assert "pytest-cov==7.1.0" in dev
+    assert "jsonschema==4.25.1" in dev
+    assert "openapi-spec-validator==0.7.2" in dev
+    assert "mypy==1.18.2" in dev
+    assert "ruff==0.16.1" in dev
+    assert UV_LOCK_PATH.is_file()
+
+
+def test_readme_separates_cli_and_development_environment() -> None:
+    """Test CLI instructions do not install the development dependency group."""
+    readme = README_PATH.read_text(encoding="utf-8")
+
+    assert "uv sync --locked --no-dev" in readme
+    assert "uv run --locked --no-dev ocea_cli.py" in readme
+    assert "uv sync --locked --group dev" in readme
 
 
 def test_release_workflow_is_tag_only() -> None:

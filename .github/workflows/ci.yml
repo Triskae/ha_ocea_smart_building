@@ -29,17 +29,16 @@ jobs:
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
         with:
+          version: "0.12.15"
           python-version: "3.14.2"
           enable-cache: true
 
+      - name: Install locked development environment
+        run: uv sync --locked --python 3.14.2 --group dev
+
       - name: Run Home Assistant and quality scale tests
         run: >-
-          uv run --python 3.14.2
-          --with homeassistant==2026.7.3
-          --with pytest-homeassistant-custom-component==0.13.347
-          --with habluetooth==9.0.0
-          --with jsonschema==4.25.1
-          --with pytest-cov==7.1.0
+          uv run --locked --python 3.14.2
           python -m pytest -q
           --cov=custom_components.ocea_smart_building.ocea
           --cov-report=term-missing
@@ -47,13 +46,11 @@ jobs:
 
       - name: Validate OpenAPI reference
         run: >-
-          uvx --from "openapi-spec-validator==0.7.2"
+          uv run --locked --python 3.14.2
           openapi-spec-validator docs/api/openapi.yaml
 
       - name: Validate API fixtures
-        run: >-
-          uv run --python 3.14.2 --with "jsonschema==4.25.1" --with pyyaml
-          python scripts/validate_api_fixtures.py
+        run: uv run --locked --python 3.14.2 python scripts/validate_api_fixtures.py
 
       - name: Check OCEA per-module coverage
         run: >-
@@ -62,21 +59,16 @@ jobs:
 
       - name: Run Ruff
         run: >-
-          uvx --from "ruff==0.16.1"
-          ruff check custom_components tests
+          uv run --locked --python 3.14.2 ruff check custom_components tests
 
       - name: Type-check OCEA client
         run: >-
-          uv run --python 3.14.2
-          --with homeassistant==2026.7.3
-          --with mypy==1.18.2
+          uv run --locked --python 3.14.2
           python -m mypy --strict --disallow-any-explicit --follow-imports=silent
           custom_components/ocea_smart_building/ocea
 
       - name: Check Python compilation
-        run: >-
-          uv run --python 3.14.2
-          python -m compileall -q custom_components tests ocea_cli.py
+        run: uv run --locked --python 3.14.2 python -m compileall -q custom_components tests ocea_cli.py
 
       - name: Validate JSON files
         run: |

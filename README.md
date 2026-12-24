@@ -142,16 +142,34 @@ Run the following commands in Bash. If your terminal uses another shell, such
 as zsh, run `bash` first; the password prompt below uses Bash-specific options.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install requests
+uv sync --locked --no-dev
 read -r -s -p "OCEA password: " OCEA_PASSWORD; echo
-.venv/bin/python ocea_cli.py --email "YOUR_EMAIL" --password "$OCEA_PASSWORD" --verbose
+uv run --locked --no-dev ocea_cli.py --email "YOUR_EMAIL" --password "$OCEA_PASSWORD" --verbose
 unset OCEA_PASSWORD
 ```
 
 Replace `YOUR_EMAIL` with your OCEA login. The password is not typed into shell
 history, but it can be visible to other users through the process arguments
 while the command runs. Use a trusted machine.
+
+### Development
+
+The repository uses `uv` and the locked Python environment in `pyproject.toml`
+and `uv.lock`.
+
+```bash
+uv sync --locked --group dev
+uv run python -m pytest -q
+uv run ruff check custom_components tests
+uv run python -m compileall -q custom_components tests ocea_cli.py
+```
+
+Refresh the lockfile only when dependencies intentionally change:
+
+```bash
+uv lock
+uv sync --locked --group dev
+```
 
 The CLI displays dashboard totals, requests dwelling-level consumption for
 each supported fluid advertised by the first dwelling, and queries every
