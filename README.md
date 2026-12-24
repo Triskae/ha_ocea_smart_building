@@ -118,8 +118,9 @@ that refresh interval and is not real-time.
 
 If OCEA returns an invalid or incomplete dated reading, the coordinator skips
 it and logs a warning; its meter total can therefore be incomplete. The history
-synchronizer does not advance over a response containing invalid readings and
-retries that period later.
+synchronizer imports the valid readings and retries the period. If the response is
+still incomplete after five attempts, it moves on so that newer days keep
+arriving; the missing day is requested again by the regular rechecks.
 
 The integration discovers the available PDS and meter serial numbers during
 setup, then refreshes each meter's consumption for the current calendar month.

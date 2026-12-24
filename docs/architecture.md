@@ -149,7 +149,9 @@ estimate cannot be reported as current. Numeric values are converted to floats
 at the sensor boundary to preserve Home Assistant's exposed values. The dashboard
 accepts the exact API fluid code `Cetc`; unsupported fluid codes are ignored with
 a sanitized warning. History synchronization saves individually valid readings
-from partial responses, but retries the period without advancing its cursor.
+from partial responses and retries the period without advancing its cursor. After
+five incomplete attempts it moves past the period, so a permanently invalid
+reading cannot block newer days; regular rechecks request it again.
 Responses with refused consent or duplicate dates are rejected entirely.
 
 The client owns authentication state but is not bound to a dwelling. Each
@@ -257,7 +259,9 @@ resulted from an HTTP 413 response. Concurrent history
 requests are capped at three per manager, while the shared API client also
 limits concurrent API requests across all dwellings. API and network errors during history
 requests leave the period's cursor in place and use a persisted exponential retry
-delay, including the failed range and recheck type. Authentication failures and
+delay, including the failed range and recheck type. A recheck that still fails
+after five attempts is postponed to its next regular occurrence, while a backfill
+keeps retrying daily until OCEA responds. Authentication failures and
 failures during resident or fluid discovery use a global exponential retry delay
 held in memory. A failed series does not block the others.
 

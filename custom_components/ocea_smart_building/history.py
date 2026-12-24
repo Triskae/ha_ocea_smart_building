@@ -1366,8 +1366,9 @@ class OCEAHistoryManager:
                     else "recent" if recent_recheck else "backfill"
                 )
             )
+            received = False
+            complete = False
             try:
-                complete = True
                 while True:
                     payload: OCEAConsumptionRequest = {
                         "debut": f"{request_start.isoformat()}T00:00:00.000Z",
@@ -1410,49 +1411,69 @@ class OCEAHistoryManager:
                     )
                 for item in items:
                     previous.days[item.day] = item.value
+                received = True
                 if not complete:
-                    self._set_retry(
-                        period_previous, now_utc, request_start, end, request_kind
-                    )
-                    _LOGGER.warning("Incomplete OCEA history period; scheduling a retry")
-                else:
-                    if advance_cursor and request_start <= period_previous.cursor:
-                        period_previous.cursor = max(
-                            period_previous.cursor, end + timedelta(days=1)
-                        )
-                    if (
-                        advance_cursor
-                        and period_previous.cursor > effective_end
-                        and period_previous.last_old_recheck is None
-                    ):
-                        period_previous.last_old_recheck = last_complete_day
-                    if older_recheck:
-                        next_recheck = end + timedelta(days=1)
-                        period_previous.recheck_cursor = (
-                            period_previous.request_floor or period_previous.start
-                            if next_recheck > old_history_end
-                            else next_recheck
-                        )
-                        period_previous.last_old_recheck = last_complete_day
-                    if recent_recheck:
-                        period_previous.last_recent_recheck = end
-                    self._clear_retry(period_previous)
+                    _LOGGER.warning("Incomplete OCEA history period")
             except OCEAApiError as err:
-                self._set_retry(
-                    period_previous, now_utc, request_start, end, request_kind
-                )
                 _LOGGER.warning("Unable to retrieve one OCEA history period: %s", err)
             except (ClientError, TimeoutError, OSError):
+                _LOGGER.warning("Unable to retrieve one OCEA history period")
+
+            retries_exhausted = period_previous.retry_count >= _MAX_RETRIES - 1
+            # A backfill must reach OCEA at least once; a recheck only refreshes known days.
+            skippable = received or request_kind in ("recent", "older")
+            if (received and complete) or (retries_exhausted and skippable):
+                self._complete_request(
+                    period_previous,
+                    request_kind,
+                    request_start,
+                    end,
+                    effective_end,
+                    old_history_end,
+                    last_complete_day,
+                )
+            else:
                 self._set_retry(
                     period_previous, now_utc, request_start, end, request_kind
                 )
-                _LOGGER.warning("Unable to retrieve one OCEA history period")
 
         previous.start = min(previous.start, start)
         async with self._store_lock:
             await self.store.async_save(
                 _serialize_histories(self._generation, self._histories)
             )
+
+    @classmethod
+    def _complete_request(
+        cls,
+        period_history: MeterPeriodHistory,
+        request_kind: RetryKind,
+        request_start: date,
+        request_end: date,
+        effective_end: date,
+        old_history_end: date,
+        last_complete_day: date,
+    ) -> None:
+        """Move past a range that succeeded or exhausted its retries."""
+        next_day = request_end + timedelta(days=1)
+        if request_kind in ("backfill", "recent_backfill"):
+            if request_start <= period_history.cursor:
+                period_history.cursor = max(period_history.cursor, next_day)
+            if (
+                period_history.cursor > effective_end
+                and period_history.last_old_recheck is None
+            ):
+                period_history.last_old_recheck = last_complete_day
+        if request_kind == "older":
+            period_history.recheck_cursor = (
+                period_history.request_floor or period_history.start
+                if next_day > old_history_end
+                else next_day
+            )
+            period_history.last_old_recheck = last_complete_day
+        if request_kind in ("recent", "recent_backfill"):
+            period_history.last_recent_recheck = request_end
+        cls._clear_retry(period_history)
 
     @staticmethod
     def _clear_retry(period_history: MeterPeriodHistory) -> None:
