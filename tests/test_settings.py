@@ -28,7 +28,7 @@ def _assert_ci_quality_gate(workflow: str) -> None:
     )
     assert 'python-version: "3.14.2"' in workflow
     assert "--with homeassistant==2026.7.3" in workflow
-    assert "--with pytest-homeassistant-custom-component" in workflow
+    assert "--with pytest-homeassistant-custom-component==0.13.347" in workflow
     assert "python -m pytest -q" in workflow
     assert 'uvx --from "openapi-spec-validator==0.7.2"' in workflow
     assert "openapi-spec-validator docs/api/openapi.yaml" in workflow
@@ -121,6 +121,18 @@ def test_ci_runs_quality_scale_tests_as_a_blocking_part_of_pytest() -> None:
     assert len(pytest_steps) == 1
     step = pytest_steps[0]
     command = step["run"].replace("${{ runner.temp }}", "/tmp").split()
+    requirements = {
+        command[index + 1]
+        for index, value in enumerate(command[:-1])
+        if value == "--with"
+    }
+    assert {
+        "homeassistant==2026.7.3",
+        "pytest-homeassistant-custom-component==0.13.347",
+        "habluetooth==9.0.0",
+        "jsonschema==4.25.1",
+        "pytest-cov==7.1.0",
+    } <= requirements
     pytest_args = command[command.index("pytest") + 1:]
     assert pytest_args[0] == "-q"
     assert all(

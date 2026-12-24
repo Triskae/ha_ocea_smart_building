@@ -132,6 +132,21 @@
     },
     "meter": {
       "name": "OCEA - Compteur {meter_identity}"
+    },
+    "physical": {
+      "name": "Compteur n°{device_identity}"
+    },
+    "physical_cold_water": {
+      "name": "Compteur d'eau froide n°{device_identity}"
+    },
+    "physical_hot_water": {
+      "name": "Compteur d'eau chaude n°{device_identity}"
+    },
+    "physical_heat": {
+      "name": "Compteur thermique chaud n°{device_identity}"
+    },
+    "pds": {
+      "name": "Point de service n°{pds_id}"
     }
   },
   "system_health": {

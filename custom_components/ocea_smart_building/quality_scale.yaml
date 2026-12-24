@@ -69,8 +69,7 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
-  # Initial discovery is cached; newly added meters require a reload.
-  dynamic-devices: todo
+  dynamic-devices: done
   entity-category:
     status: exempt
     comment: All entities expose primary leak measurements.
@@ -84,7 +83,8 @@ rules:
   reconfiguration-flow: done
   # The legacy transition has a repair issue, but account conflicts do not.
   repair-issues: todo
-  stale-devices: todo
+  # The exhaustive OCEA PDS and apparatus endpoints independently identify stale objects.
+  stale-devices: done
 
   # Platinum
   async-dependency:

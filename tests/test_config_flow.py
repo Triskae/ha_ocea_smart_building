@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from string import Formatter
 from typing import Any
 from unittest.mock import ANY, AsyncMock, call, patch
 
@@ -1170,6 +1171,31 @@ def _translation_data(language: str) -> dict[str, Any]:
     )
     with path.open(encoding="utf-8") as translation_file:
         return json.load(translation_file)
+
+
+def test_device_translation_keys_and_placeholders_are_consistent() -> None:
+    """Keep translated device names and their placeholders aligned."""
+    path = Path(__file__).parents[1] / "custom_components" / DOMAIN
+    filenames = ("strings.json", "translations/fr.json", "translations/en.json")
+    translations = [
+        json.loads((path / filename).read_text(encoding="utf-8"))["device"]
+        for filename in filenames
+    ]
+    assert all(set(device) == set(translations[0]) for device in translations)
+    placeholders = {
+        "physical": "device_identity",
+        "physical_cold_water": "device_identity",
+        "physical_hot_water": "device_identity",
+        "physical_heat": "device_identity",
+        "pds": "pds_id",
+    }
+    for device in translations:
+        for key, placeholder in placeholders.items():
+            fields = {
+                field for _, field, _, _ in Formatter().parse(device[key]["name"])
+                if field is not None
+            }
+            assert fields == {placeholder}
 
 
 def test_reconfigure_source_strings_are_complete() -> None:

@@ -123,11 +123,19 @@ retries that period later.
 
 The integration discovers the available PDS and meter serial numbers during
 setup, then refreshes each meter's consumption for the current calendar month.
+Each PDS is named as a service point using its OCEA PDS ID. Its associated
+physical meter is named for the PDS fluid and the meter serial number, or its
+device ID when the serial number is unavailable. An unassociated meter uses a
+generic name. A fluid is not reported as the PDS or meter hardware model.
+The physical meter's manufacturer, model, and software and hardware versions
+are omitted because no reliable OCEA source for them is known.
 If one meter is temporarily unavailable, its leak entities remain present but
 unavailable until a later refresh succeeds; other meters continue to update.
-The discovery list is cached while the integration is loaded. Reload
-the integration after a meter is replaced, added, or removed in the OCEA portal
-so Home Assistant can synchronize the meter entities.
+PDS and physical meter inventories are refreshed independently at each poll.
+Complete, unambiguous inventories allow absent devices and their own entities
+to be removed when registry dependencies permit; incomplete, invalid or failed
+responses never authorize cleanup for that inventory. Removing a PDS does not
+delete its Recorder history or a physical meter still listed by OCEA.
 
 ### Developer structure
 

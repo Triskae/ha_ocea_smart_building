@@ -178,7 +178,10 @@ def _occupation_retrieval_end(
 
 def _history_start(occupation_start: date, meter: OCEAMeter) -> date:
     """Bound a meter's history by both occupation and device installation."""
-    return max(occupation_start, _api_date(meter.installation_date))
+    return max(
+        occupation_start,
+        _api_date(meter.device.installation_date if meter.device else None),
+    )
 
 
 def _period_end(
@@ -205,7 +208,8 @@ def _dwelling_history_start(
             continue
         matched = True
         try:
-            dates.append(_api_date(reading.meter.installation_date))
+            device = reading.meter.device
+            dates.append(_api_date(device.installation_date if device else None))
         except OCEAApiError:
             invalid = True
     if not matched:
@@ -228,7 +232,7 @@ def _dwelling_history_start(
 
 def _history_id(local_id: str, meter: OCEAMeter) -> str:
     """Build a stable fluid-independent key from the dwelling and measurement point."""
-    return sha256(f"{local_id}\0{meter.identifier}".encode()).hexdigest()
+    return sha256(f"{local_id}\0{meter.pds.id}".encode()).hexdigest()
 
 
 def _dwelling_history_id(local_id: str) -> str:
@@ -252,7 +256,10 @@ def _meter_metadata(
 ) -> StatisticMetaData:
     """Build Recorder metadata for an existing PDS series."""
     fluid_metadata = PDS_FLUID_METADATA[meter.pds.fluid]
-    serial_number = meter.serial_number or _history_id(local_id, meter)[:8]
+    serial_number = (
+        (meter.device.serial_number if meter.device else None)
+        or _history_id(local_id, meter)[:8]
+    )
     return StatisticMetaData(
         mean_type=StatisticMeanType.NONE,
         has_sum=True,
@@ -1377,7 +1384,7 @@ class OCEAHistoryManager:
                     try:
                         if meter:
                             response = await self.client.get_pds_consumption(
-                                self.local_id, meter.identifier, payload
+                                self.local_id, meter.pds.id, payload
                             )
                         else:
                             response = await self.client.get_dwelling_consumption(

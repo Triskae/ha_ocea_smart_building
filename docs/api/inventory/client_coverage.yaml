@@ -9,14 +9,14 @@ operations:
     status: implemented
     methods: [get_consumptions, check_dwelling_access]
   - {id: getDashboardMeasurements, status: not_implemented}
-  - {id: getDevicesByPds, status: implemented, methods: [get_appareils]}
+  - {id: getDevicesByPds, status: not_implemented}
   - id: getDwelling
     status: implemented
     methods: [get_dwelling_details, get_dwelling_fluids]
     note: The client interprets a subset of dwelling fields.
   - {id: getDwellingAlertHistory, status: not_implemented}
   - {id: getDwellingConsumption, status: implemented, methods: [get_dwelling_consumption]}
-  - {id: getDwellingDevices, status: not_implemented}
+  - {id: getDwellingDevices, status: implemented, methods: [get_appareils]}
   - {id: getElectricityProfile, status: not_implemented}
   - {id: getGoal, status: not_implemented}
   - {id: getPds, status: implemented, methods: [get_pds]}

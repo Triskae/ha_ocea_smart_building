@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -35,12 +36,12 @@ from .ocea.models import (
     OCEAConsumptionRequest,
     OCEAConsumptionSeries,
     OCEADashboardData,
-    OCEADevicesRequest,
     OCEAUnclassifiedConsumptionData,
     OCEAWaterConsumptionData,
 )
 
 if TYPE_CHECKING:
+    from .device.coordinator import DeviceCoordinator
     from .history import OCEAHistoryManager
 
 
@@ -172,6 +173,8 @@ def _build_meter_data(meter: OCEAMeter, response: OCEAConsumptionSeries) -> OCEA
 
 def _as_update_error(err: Exception) -> Exception:
     """Translate a client error into the matching coordinator exception."""
+    if isinstance(err, ConfigEntryAuthFailed):
+        return err
     if isinstance(err, OCEAAuthError):
         return ConfigEntryAuthFailed(f"Authentication failed: {err}")
     if isinstance(err, OCEADataError):
@@ -188,7 +191,7 @@ def _as_update_error(err: Exception) -> Exception:
 
 
 class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
-    """Manage fetching OCEA consumption data."""
+    """Manage fetching OCEA consumption data for one dwelling."""
 
     def __init__(
         self,
@@ -196,8 +199,9 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         client: OCEAApiClient,
         config_entry: OCEAConfigEntry,
         dwelling: OCEADwelling,
+        device_coordinator: DeviceCoordinator,
     ) -> None:
-        """Initialize the coordinator."""
+        """Initialize the consumption coordinator."""
         super().__init__(
             hass,
             _LOGGER,
@@ -207,8 +211,9 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         )
         self.client = client
         self.dwelling = dwelling
-        self._meters: dict[str, OCEAMeter] = {}
-        self._meters_discovered = False
+        self.device_coordinator = device_coordinator
+        self._update_lock = asyncio.Lock()
+        self._stopping = False
         self._unavailable_meters: set[str] = set()
 
     @property
@@ -217,20 +222,26 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         return self.dwelling.id
 
     async def _async_setup(self) -> None:
-        """Discover supported dwelling meters once, before the first refresh."""
-        try:
-            self._meters = await self._discover_meters()
-            self._meters_discovered = True
-        except Exception as err:
-            raise _as_update_error(err) from err
+        """Prepare consumption data before the first refresh."""
 
     async def _async_update_data(self) -> OCEAData:
         """Fetch data from the OCEA API."""
+        async with self._update_lock:
+            if self._stopping:
+                raise UpdateFailed("OCEA dwelling is unloading")
+            return await self._async_update_locked()
+
+    async def async_stop(self) -> None:
+        """Wait for an in-flight consumption refresh."""
+        self._stopping = True
+        await self.async_shutdown()
+        async with self._update_lock:
+            pass
+
+    async def _async_update_locked(self) -> OCEAData:
+        """Fetch consumption using the independently refreshed device inventories."""
         _LOGGER.debug("OCEA coordinator: starting data fetch")
         try:
-            if not self._meters_discovered:
-                self._meters = await self._discover_meters()
-                self._meters_discovered = True
             raw_data = await self.client.get_consumptions(self.local_id)
             payload = _current_month_payload(dt_util.now())
             meters = await self._fetch_readings(payload)
@@ -245,40 +256,17 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
         )
         return data
 
-    async def _discover_meters(self) -> dict[str, OCEAMeter]:
-        """Discover the configured dwelling's supported meters."""
-        pds_data = [
-            item
-            for item in await self.client.get_pds(self.local_id)
-            if item.fluid is not None and item.fluid in PDS_FLUID_METADATA
-        ]
-        payload: OCEADevicesRequest = {"pdsIds": [item.id for item in pds_data]}
-        appareils = await self.client.get_appareils(payload)
-        appareils_by_pds = {item.pds_id: item for item in appareils}
-        meters = {}
-        for item in pds_data:
-            try:
-                meter = item.as_meter(None)
-            except OCEADataError:
-                _LOGGER.warning("Ignoring an invalid OCEA measurement point")
-                continue
-            if device := appareils_by_pds.get(item.id):
-                try:
-                    meter = item.as_meter(device)
-                except OCEADataError:
-                    _LOGGER.warning("Ignoring invalid OCEA device metadata")
-            meters[item.id] = meter
-        return meters
-
     async def _fetch_readings(self, payload: OCEAConsumptionRequest) -> dict[str, OCEAMeterReading]:
-        """Fetch current-month consumption for each meter."""
+        """Fetch current-month consumption for each discovered meter."""
+        device_data = self.device_coordinator.data
+        meters = device_data.meters if device_data is not None else {}
         readings = {
             pds_id: OCEAMeterReading(
                 meter=meter, value=None, latest_date=None, fetch_succeeded=False
             )
-            for pds_id, meter in self._meters.items()
+            for pds_id, meter in meters.items()
         }
-        for pds_id, meter in self._meters.items():
+        for pds_id, meter in meters.items():
             try:
                 response = await self.client.get_pds_consumption(self.local_id, pds_id, payload)
                 readings[pds_id] = _build_meter_data(meter, response)
@@ -317,7 +305,6 @@ class OCEADataUpdateCoordinator(DataUpdateCoordinator[OCEAData]):
             totals[fluid_metadata.dashboard_sensor_key] = item.value
         return totals
 
-
 @dataclass(slots=True)
 class OCEADwellingRuntime:
     """Runtime resources owned by one dwelling subentry."""
@@ -326,6 +313,7 @@ class OCEADwellingRuntime:
     dwelling: OCEADwelling
     coordinator: OCEADataUpdateCoordinator
     history: OCEAHistoryManager
+    device_coordinator: DeviceCoordinator | None = None
 
     @property
     def local_id(self) -> str:

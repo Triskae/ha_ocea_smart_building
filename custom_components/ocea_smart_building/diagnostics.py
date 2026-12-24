@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import CONF_LOCAL_ID, PDS_FLUID_METADATA
 from .coordinator import OCEAConfigEntry, OCEADataUpdateCoordinator
+from .device.coordinator import DeviceCoordinator
 
 # Meter identifiers and location details can identify a dwelling.
 TO_REDACT = {
@@ -19,6 +20,8 @@ TO_REDACT = {
     "pds_id",
     "serial_number",
     "location",
+    "meter_ids",
+    "physical_device_ids",
 }
 
 
@@ -62,6 +65,17 @@ class CoordinatorDataDiagnostics(TypedDict):
     meters: list[ReadingDiagnostics]
 
 
+class DeviceCoordinatorDiagnostics(TypedDict):
+    """Status and inventory completeness from the Device coordinator."""
+
+    last_update_success: bool
+    last_error_type: str | None
+    meter_ids: list[str]
+    physical_device_ids: list[str]
+    pds_inventory_complete: bool
+    physical_device_inventory_complete: bool
+
+
 class AccountDiagnostics(TypedDict):
     """Shared account resources included in diagnostics."""
 
@@ -74,6 +88,7 @@ class DwellingDiagnostics(TypedDict):
 
     subentry_data: dict[str, object]
     coordinator: CoordinatorDiagnostics
+    device_coordinator: DeviceCoordinatorDiagnostics
     history: dict[str, bool | int]
 
 
@@ -105,14 +120,20 @@ def _coordinator_data_diagnostics(
         "meters": [
             {
                 "meter": {
-                    "pds_id": reading.meter.identifier,
+                    "pds_id": reading.meter.pds.id,
                     "fluid": reading.meter.pds.fluid,
                     "location": reading.meter.pds.location,
                     "reading_type": reading.meter.pds.reading_type,
                     "fce": reading.meter.pds.fce,
-                    "serial_number": reading.meter.serial_number,
-                    "installation_date": reading.meter.installation_date,
-                    "correction_factor": reading.meter.correction_factor,
+                    "serial_number": (
+                        reading.meter.device.serial_number if reading.meter.device else None
+                    ),
+                    "installation_date": (
+                        reading.meter.device.installation_date if reading.meter.device else None
+                    ),
+                    "correction_factor": (
+                        reading.meter.device.correction_factor if reading.meter.device else None
+                    ),
                 },
                 "value": float(reading.value) if reading.value is not None else None,
                 "latest_date": (
@@ -150,6 +171,32 @@ def _coordinator_diagnostics(
     }
 
 
+def _device_coordinator_diagnostics(
+    coordinator: DeviceCoordinator,
+) -> DeviceCoordinatorDiagnostics:
+    """Return a sanitized projection of one Device coordinator."""
+    exception = coordinator.last_exception
+    data = coordinator.data
+    return {
+        "last_update_success": coordinator.last_update_success,
+        "last_error_type": (
+            type(exception).__name__
+            if exception is not None and not coordinator.last_update_success
+            else None
+        ),
+        "meter_ids": sorted(data.meters.keys()) if data is not None else [],
+        "physical_device_ids": (
+            sorted(data.physical_devices.keys()) if data is not None else []
+        ),
+        "pds_inventory_complete": (
+            data.pds_inventory_complete if data is not None else False
+        ),
+        "physical_device_inventory_complete": (
+            data.physical_device_inventory_complete if data is not None else False
+        ),
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: OCEAConfigEntry
 ) -> dict[str, object]:
@@ -174,6 +221,16 @@ async def async_get_config_entry_diagnostics(
                         ]
                     },
                     "coordinator": _coordinator_diagnostics(dwelling.coordinator),
+                    "device_coordinator": _device_coordinator_diagnostics(
+                        dwelling.device_coordinator
+                    ) if dwelling.device_coordinator is not None else {
+                        "last_update_success": False,
+                        "last_error_type": None,
+                        "meter_ids": [],
+                        "physical_device_ids": [],
+                        "pds_inventory_complete": False,
+                        "physical_device_inventory_complete": False,
+                    },
                     "history": dwelling.history.diagnostics,
                 }
                 for dwelling in runtime.dwellings.values()

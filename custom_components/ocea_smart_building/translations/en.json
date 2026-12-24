@@ -132,6 +132,21 @@
     },
     "meter": {
       "name": "OCEA - Meter {meter_identity}"
+    },
+    "physical": {
+      "name": "Meter {device_identity}"
+    },
+    "physical_cold_water": {
+      "name": "Cold water meter {device_identity}"
+    },
+    "physical_hot_water": {
+      "name": "Hot water meter {device_identity}"
+    },
+    "physical_heat": {
+      "name": "Thermal energy meter (heating) {device_identity}"
+    },
+    "pds": {
+      "name": "Service point {pds_id}"
     }
   },
   "system_health": {
