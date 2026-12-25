@@ -138,13 +138,10 @@ invent a response to fill a gap.
    OpenAPI validator:
 
    ```sh
-   uv run --python 3.14.2 --with homeassistant==2026.7.3 --with pytest --with pyyaml \
-     --with "jsonschema==4.25.1" \
-     python -m pytest --noconftest -q tests/test_api_reference.py
-   uvx --from "openapi-spec-validator==0.7.2" \
-     openapi-spec-validator docs/api/openapi.yaml
-   uv run --python 3.14.2 --with "jsonschema==4.25.1" --with pyyaml \
-     python scripts/validate_api_fixtures.py
+   uv sync --locked --group dev
+   uv run --locked python -m pytest --noconftest -q tests/test_api_reference.py
+   uv run --locked openapi-spec-validator docs/api/openapi.yaml
+   uv run --locked python scripts/validate_api_fixtures.py
    ```
 
 The validators are development-only tools, pinned in CI; they are not installed
